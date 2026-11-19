@@ -120,6 +120,8 @@
   let baseCarregadaNoApp = false; // true quando a base veio de uma planilha carregada pelo botão
   let indiceProdutos = [];
   let indiceMps = [];
+  let indiceCotados = [];
+  let indiceMontados = [];
 
   function carregarBase() {
     const padrao = window.BASE_PADRAO;
@@ -184,6 +186,39 @@
       busca: normal(m[0] + ' ' + m[1]),
       cod: normal(m[0]),
     }));
+
+    // Itens pesquisados que ainda não têm compra na planilha de custos (planilha de cotações)
+    indiceCotados = (base.cotados || []).map(([descricao, un, preco, data]) => ({
+      tipo: 'cotado',
+      codigo: '',
+      descricao,
+      un,
+      preco,
+      ipi: 0,
+      data,
+      busca: normal(descricao),
+      cod: '',
+    }));
+
+    // Itens avulsos montados e salvos na aba Estruturas da planilha de cotações, com os preços atuais das peças
+    indiceMontados = (base.montados || []).map(m => {
+      const estrutura = m.e.map(([tipo, cod, desc, un, qtd]) => {
+        const achado = acharComponente([cod, desc, un, qtd, 0, 0, '', tipo]);
+        return achado
+          ? [achado.codigo, achado.descricao, achado.un, qtd, achado.preco, achado.ipi || 0, achado.data, tipo]
+          : [cod, desc, un, qtd, 0, 0, '', tipo];
+      });
+      return {
+        tipo: 'montado',
+        codigo: '',
+        descricao: m.d,
+        estrutura,
+        n: estrutura.length,
+        custo: custoEstrutura(estrutura),
+        busca: normal(m.d),
+        cod: '',
+      };
+    });
   }
 
   function buscar(texto) {
@@ -194,7 +229,7 @@
     const filtrar = lista => lista
       .filter(r => termos.every(t => r.busca.includes(t)))
       .sort((a, b) => pontuar(a) - pontuar(b) || a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true }));
-    return filtrar(indiceProdutos).concat(filtrar(indiceMps));
+    return filtrar(indiceProdutos).concat(filtrar(indiceMontados), filtrar(indiceMps), filtrar(indiceCotados));
   }
 
   // ============================================================
@@ -205,6 +240,7 @@
   // O ID do cliente não é segredo: o Google só aceita login vindo das origens autorizadas no Google Cloud.
   const GOOGLE_PADRAO = {
     googlePlanilha: 'https://docs.google.com/spreadsheets/d/1iG6U_Lq6tEuBozfaeMONddmkuN7h6BA2e645gdRrBBY/edit',
+    googleCotacoes: 'https://docs.google.com/spreadsheets/d/1L-9XumZDNIIBqZYd6w7dymnYtLqnfLdBKAQP5zKXo2Q/edit',
     googleClientId: '770239984969-rqjgh1c2frtst0qgm324u2fekgb2u50j.apps.googleusercontent.com',
   };
 
@@ -220,6 +256,8 @@
   for (const k of Object.keys(GOOGLE_PADRAO)) {
     if (!String(config[k] || '').trim()) config[k] = GOOGLE_PADRAO[k];
   }
+  // Campo apagado nesta sessão: usa o valor gravado no app
+  const configGoogle = k => config[k].trim() || GOOGLE_PADRAO[k];
 
   let atual = null;
   const expandidos = new Set();
@@ -265,9 +303,12 @@
     return o;
   }
 
+  // Item avulso montado com matérias-primas e itens cotados (a composição usa o formato da estrutura dos produtos)
+  const temComposicao = it => it.tipo === 'avulso' && !!(it.estrutura && it.estrutura.length);
+
   function custoItem(it) {
-    if (it.tipo === 'produto') return custoEstrutura(it.estrutura);
-    if (it.tipo === 'mp') return { sem: it.preco, com: it.preco * (1 + (it.ipi || 0)), semPreco: it.preco ? 0 : 1 };
+    if (it.tipo === 'produto' || temComposicao(it)) return custoEstrutura(it.estrutura);
+    if (it.tipo === 'mp' || it.tipo === 'cotado') return { sem: it.preco, com: it.preco * (1 + (it.ipi || 0)), semPreco: it.preco ? 0 : 1 };
     return { sem: it.preco || 0, com: it.preco || 0, semPreco: 0 };
   }
 
@@ -291,7 +332,7 @@
     return { linhas, t };
   }
 
-  // Soma as matérias-primas de todos os itens (produtos e matérias-primas avulsas)
+  // Soma as matérias-primas de todos os itens (produtos, avulsos com composição, matérias-primas avulsas e itens cotados)
   function consolidar(o) {
     const mapa = new Map();
     const somar = (cod, desc, un, qtd, preco, ipi, data) => {
@@ -305,9 +346,9 @@
       if ((data || '') > m.data) m.data = data;
     };
     for (const it of o.itens) {
-      if (it.tipo === 'produto') {
+      if (it.tipo === 'produto' || temComposicao(it)) {
         for (const r of it.estrutura) somar(r[0], r[1], r[2], r[3] * it.qtd, r[4], r[5], r[6]);
-      } else if (it.tipo === 'mp') {
+      } else if (it.tipo === 'mp' || it.tipo === 'cotado') {
         somar(it.codigo, it.descBase || it.descricao, it.un, it.qtd, it.preco, it.ipi, it.data);
       }
     }
@@ -325,10 +366,19 @@
   function adicionar(r, qtd, confirmar) {
     if (!atual) return;
     if (!(qtd > 0)) qtd = 1;
-    const chaveItem = it => it.tipo + '|' + (it.codigo || it.descricao);
-    let item = atual.itens.find(it => it.tipo !== 'avulso' && chaveItem(it) === chaveItem(r));
+    const chaveItem = it => it.tipo + '|' + (it.codigo || it.descBase || it.descricao);
+    // Item montado vira um item avulso já com a composição; montado = nome dele na aba Estruturas
+    let item = r.tipo === 'montado'
+      ? atual.itens.find(it => it.tipo === 'avulso' && it.montado === r.descricao)
+      : atual.itens.find(it => it.tipo !== 'avulso' && chaveItem(it) === chaveItem(r));
     if (item) {
       item.qtd += qtd;
+    } else if (r.tipo === 'montado') {
+      item = {
+        id: novoId(), tipo: 'avulso', codigo: '', descricao: r.descricao, un: 'UN', qtd, preco: 0, precoManual: null,
+        montado: r.descricao, estrutura: r.estrutura.map(c => c.slice()),
+      };
+      atual.itens.push(item);
     } else if (r.tipo === 'produto') {
       item = {
         id: novoId(), tipo: 'produto', codigo: r.codigo, descricao: r.descricao, grupo: r.grupo,
@@ -337,7 +387,7 @@
       atual.itens.push(item);
     } else {
       item = {
-        id: novoId(), tipo: 'mp', codigo: r.codigo, descricao: r.descricao, descBase: r.descricao,
+        id: novoId(), tipo: r.tipo, codigo: r.codigo, descricao: r.descricao, descBase: r.descricao,
         un: r.un, qtd, preco: r.preco, ipi: r.ipi, data: r.data, precoManual: null,
       };
       atual.itens.push(item);
@@ -347,6 +397,72 @@
     renderResumo();
     destacar(item.id);
     if (confirmar) avisar(`${r.codigo || r.descricao}: ${qtdFmt(item.qtd)} no custeio nº ${numOrc(atual.numero)}`, 'ok');
+  }
+
+  // Põe uma matéria-prima ou item cotado na composição de um item avulso (qtd = quantidade por unidade do avulso)
+  function adicionarComponente(it, r, qtd) {
+    if (!it.estrutura) it.estrutura = [];
+    const chave = c => c[7] + '|' + (c[0] || c[1]);
+    const nova = [r.codigo, r.descricao, r.un, qtd, r.preco, r.ipi || 0, r.data || '', r.tipo];
+    const igual = it.estrutura.find(c => chave(c) === chave(nova));
+    if (igual) igual[3] += qtd;
+    else it.estrutura.push(nova);
+    salvar();
+    renderItens();
+    renderResumo();
+    renderAvisoPrecos();
+    const campo = $(`#vistaItens tr[data-detalhe="${it.id}"] .campo-busca`);
+    if (campo) campo.focus();
+  }
+
+  // Grava a composição de um item avulso na aba Estruturas da planilha de cotações, com o nome da descrição.
+  // Depois disso ele aparece na busca como "Montado", sem precisar ler a planilha de novo.
+  async function salvarEstrutura(it, botao) {
+    const nome = String(it.descricao || '').replace(/\s+/g, ' ').trim();
+    if (!nome) {
+      avisar('Escreva a descrição do item antes de salvar: é com esse nome que ele vai aparecer na busca.', 'erro');
+      const campo = $(`#vistaItens tr[data-id="${it.id}"] [data-edita="descricao"]`);
+      if (campo) campo.focus();
+      return;
+    }
+    if (location.protocol === 'file:') {
+      avisar('Para gravar na planilha, abra o app pelo atalho “ObraCusto” (ou “Abrir ObraCusto.bat”).', 'erro');
+      return;
+    }
+    const texto = botao.textContent;
+    botao.disabled = true;
+    try {
+      const gravou = await window.PlanilhaGoogle.gravarEstrutura({
+        clientId: configGoogle('googleClientId'),
+        planilha: configGoogle('googleCotacoes'),
+        importador: window.ImportarPlanilha,
+        aoAndar: t => { botao.textContent = t; },
+        item: nome,
+        linhas: it.estrutura.map(r => [nome, r[0] || '', r[1], r[2], r[3], r[7] === 'cotado' ? 'Cotado' : 'Matéria-prima', dataBR(hoje())]),
+        confirmarTroca: n => confirm(`A planilha já tem uma estrutura chamada “${nome}” (${n} linha(s)). Trocar pela composição deste item?`),
+      });
+      if (!gravou) return;
+      const k = normal(nome);
+      base.montados = (base.montados || []).filter(m => normal(m.d).trim() !== k)
+        .concat([{ d: nome, e: it.estrutura.map(r => [r[7] || 'mp', r[0] || '', r[1], r[2], r[3]]) }]);
+      gravar(CHAVES.base, base);
+      montarIndice();
+      it.montado = nome;
+      salvar();
+      avisar(`Estrutura “${nome}” salva na planilha de cotações. Ela já aparece na busca como “Montado”.`, 'ok');
+    } catch (e) {
+      avisar('Não consegui salvar na planilha: ' + e.message, 'erro');
+    } finally {
+      botao.disabled = false;
+      botao.textContent = texto;
+    }
+  }
+
+  // Matéria-prima ou item cotado da base atual que corresponde a uma linha da composição
+  function acharComponente(r) {
+    return r[7] === 'cotado'
+      ? indiceCotados.find(x => x.descricao === r[1])
+      : indiceMps.find(x => (x.codigo || x.descricao) === (r[0] || r[1]));
   }
 
   function destacar(id) {
@@ -368,6 +484,16 @@
         const m = indiceMps.find(x => (x.codigo || x.descricao) === (it.codigo || it.descBase));
         if (m) Object.assign(it, { preco: m.preco, ipi: m.ipi, data: m.data, un: m.un });
         else naoEncontrados++;
+      } else if (it.tipo === 'cotado') {
+        const m = indiceCotados.find(x => x.descricao === it.descBase);
+        if (m) Object.assign(it, { preco: m.preco, data: m.data, un: m.un });
+        else naoEncontrados++;
+      } else if (temComposicao(it)) {
+        for (const r of it.estrutura) {
+          const m = acharComponente(r);
+          if (m) Object.assign(r, { 2: m.un, 4: m.preco, 5: m.ipi || 0, 6: m.data });
+          else naoEncontrados++;
+        }
       }
     }
     atual.precosDe = base.importadoEm;
@@ -404,7 +530,7 @@
 
   function renderAvisoPrecos() {
     const el = $('#avisoPrecos');
-    const temCatalogo = atual.itens.some(it => it.tipo !== 'avulso');
+    const temCatalogo = atual.itens.some(it => it.tipo !== 'avulso' || temComposicao(it));
     if (!temCatalogo || !atual.precosDe || atual.precosDe === base.importadoEm) {
       el.hidden = true;
       return;
@@ -444,25 +570,127 @@
     </table>`;
   }
 
-  const ROTULO_TIPO = { produto: '', mp: 'Matéria-prima', avulso: 'Avulso' };
+  // ---------- composição de item avulso ----------
+  // Linha da composição: [código, descrição, unidade, qtd por unidade, valor unit., IPI, data, tipo ('mp' | 'cotado')]
+
+  const numerosComposicao = (r, qtd) => {
+    const total = r[3] * qtd;
+    return { qtdTotal: qtdFmt(total), sem: moeda(total * r[4]), com: moeda(total * r[4] * (1 + (r[5] || 0))) };
+  };
+
+  const totaisComposicao = it => {
+    const c = custoEstrutura(it.estrutura || []);
+    return { rotulo: `Total para ${qtdFmt(it.qtd)} unidade(s)`, totSem: moeda(c.sem * it.qtd), totCom: moeda(c.com * it.qtd) };
+  };
+
+  // Igual à estrutura dos produtos, mas com a quantidade editável, botão de tirar
+  // e uma busca própria para acrescentar matérias-primas e itens cotados
+  function htmlComposicao(it) {
+    const estr = it.estrutura || [];
+    const linhas = estr.map((r, i) => {
+      const n = numerosComposicao(r, it.qtd);
+      return `<tr class="${r[4] ? '' : 'sem-preco'}" data-comp="${i}">
+        <td class="codigo">${esc(r[0] || '—')}${r[7] === 'cotado' ? ' <span class="tag tag-cotado">Cotado</span>' : ''}</td>
+        <td>${esc(r[1])}</td>
+        <td>${esc(r[2])}</td>
+        <td class="num"><input class="campo-tabela num" data-edita-comp="qtd" value="${qtdFmt(r[3])}" inputmode="decimal" aria-label="Quantidade por unidade"></td>
+        <td class="num" data-calc="qtdTotal">${n.qtdTotal}</td>
+        <td class="num">${r[4] ? moeda(r[4]) : '<span class="alerta">sem preço</span>'}</td>
+        <td class="num">${fmtIpi.format(r[5] || 0)}</td>
+        <td class="num" data-calc="sem">${n.sem}</td>
+        <td class="num" data-calc="com">${n.com}</td>
+        <td class="num">${dataBR(r[6])}</td>
+        <td><button type="button" class="btn-icone perigo" data-acao="removerComp" title="Tirar da composição" aria-label="Tirar da composição">✕</button></td>
+      </tr>`;
+    }).join('');
+    const t = totaisComposicao(it);
+    return `<table class="estrutura">
+      <thead><tr>
+        <th>Código</th><th>Matéria-prima / item</th><th>Un</th><th class="num editavel">Qtd / unid.</th><th class="num">Qtd total</th>
+        <th class="num">Valor unit.</th><th class="num">IPI</th><th class="num">Total s/ IPI</th><th class="num">Total c/ IPI</th>
+        <th class="num">Última compra / análise</th><th></th>
+      </tr></thead>
+      <tbody>${linhas || `<tr><td colspan="11">Nenhuma matéria-prima ainda. Use a busca abaixo para montar este item.
+        Enquanto ele estiver vazio, vale o custo unitário digitado na linha do item.</td></tr>`}</tbody>
+      ${estr.length ? `<tfoot><tr><td colspan="7" data-calc="rotulo">${t.rotulo}</td>
+        <td class="num" data-calc="totSem">${t.totSem}</td><td class="num" data-calc="totCom">${t.totCom}</td><td colspan="2"></td></tr></tfoot>` : ''}
+    </table>
+    <div class="composicao-busca">
+      <div class="busca">
+        <input type="search" class="campo-busca" autocomplete="off"
+               placeholder="Acrescentar matéria-prima ou item cotado a este item (código ou descrição)" aria-label="Acrescentar à composição">
+        <div class="resultados" role="listbox" hidden></div>
+      </div>
+      <label class="qtd-nova">Qtd / unid. <input class="campo-qtd-comp" value="1" inputmode="decimal"></label>
+    </div>
+    ${estr.length ? `<div class="composicao-acoes">
+      <button type="button" class="btn pequeno" data-acao="salvarEstrutura"
+        title="Grava esta composição na aba Estruturas da planilha de cotações, com o nome da descrição do item. Depois ela aparece na busca como “Montado”.">Salvar estrutura na planilha de cotações</button>
+    </div>` : ''}`;
+  }
+
+  // Só os números da composição, sem redesenhar (para não perder o campo em edição)
+  function atualizarComposicao(d, it) {
+    const preencher = (el, valores) => {
+      for (const [k, v] of Object.entries(valores)) {
+        const c = el.querySelector(`[data-calc="${k}"]`);
+        if (c) c.textContent = v;
+      }
+    };
+    for (const tr of $$('tr[data-comp]', d)) {
+      const r = it.estrutura[Number(tr.dataset.comp)];
+      if (r) preencher(tr, numerosComposicao(r, it.qtd));
+    }
+    const tf = $('tfoot', d);
+    if (tf) preencher(tf, totaisComposicao(it));
+  }
+
+  function htmlDetalhe(it) {
+    return it.tipo === 'avulso' ? htmlComposicao(it) : htmlEstrutura(it);
+  }
+
+  // Liga a busca da composição de um avulso aberto (os campos são recriados a cada desenho da tabela)
+  function ligarComposicao(it) {
+    const d = $(`#vistaItens tr[data-detalhe="${it.id}"]`);
+    if (!d) return;
+    ligarCampoBusca($('.campo-busca', d), $('.resultados', d), $('.campo-qtd-comp', d), {
+      tipos: ['mp', 'cotado'],
+      escolher: (r, q) => adicionarComponente(it, r, q),
+    });
+  }
+
+  // Linha da composição a partir de um elemento dentro dela: { it, i }
+  function componenteDe(el) {
+    const tr = el.closest('tr[data-comp]');
+    const d = el.closest('tr[data-detalhe]');
+    const it = d && atual.itens.find(x => x.id === d.dataset.detalhe);
+    return { it, i: tr ? Number(tr.dataset.comp) : -1 };
+  }
+
+  const ROTULO_TIPO = { produto: '', mp: 'Matéria-prima', cotado: 'Cotado', montado: 'Montado', avulso: 'Avulso' };
 
   // i = posição do item na lista; itens alternam de cor (cor-a / cor-b) e o detalhe acompanha a cor do item
   function htmlLinhaItem(l, i) {
     const it = l.it;
     const aberto = expandidos.has(it.id);
+    const composto = temComposicao(it);
     const cor = i % 2 ? 'cor-b' : 'cor-a';
     const sub = [];
     if (it.grupo) sub.push(esc(it.grupo));
     if (it.tipo === 'mp') sub.push(`${esc(it.un)} · última compra ${dataBR(it.data)}`);
+    if (it.tipo === 'cotado') sub.push(`${esc(it.un)} · última análise ${dataBR(it.data)}`);
+    if (composto) sub.push(`${it.estrutura.length} item(ns) na composição`);
     if (l.c.semPreco) sub.push(`<span class="alerta">⚠ ${l.c.semPreco} matéria(s)-prima(s) sem preço na planilha</span>`);
 
-    const custoUnit = it.tipo === 'avulso'
+    // Avulso sem composição: custo digitado. Com composição: soma das matérias-primas, como um produto.
+    const custoUnit = it.tipo === 'avulso' && !composto
       ? `<input class="campo-tabela num" data-edita="preco" value="${fmt2.format(it.preco || 0)}" inputmode="decimal" aria-label="Custo unitário">`
       : `<span data-calc="custoUnit">${moeda(l.custoUnit)}</span>`;
 
     let h = `<tr data-id="${it.id}" class="${cor} ${aberto ? 'aberto' : ''} ${it.precoManual != null ? 'preco-manual' : ''}">
-      <td class="col-exp">${it.tipo === 'produto'
-        ? `<button type="button" class="btn-icone" data-acao="expandir" aria-expanded="${aberto}" title="Ver matérias-primas">${aberto ? '▾' : '▸'}</button>`
+      <td class="col-exp">${it.tipo === 'produto' || it.tipo === 'avulso'
+        ? `<button type="button" class="btn-icone" data-acao="expandir" aria-expanded="${aberto}"
+            title="${it.tipo === 'avulso' ? 'Ver e montar a composição' : 'Ver matérias-primas'}">${aberto ? '▾' : '▸'}</button>`
         : ''}</td>
       <td><span class="codigo">${esc(it.codigo || '—')}</span>
         ${ROTULO_TIPO[it.tipo] ? `<br><span class="tag tag-${it.tipo}">${ROTULO_TIPO[it.tipo]}</span>` : ''}</td>
@@ -484,7 +712,7 @@
       <td class="num" data-calc="precoTotal">${moeda(l.precoTotal)}</td>
       <td><button type="button" class="btn-icone perigo" data-acao="remover" title="Remover item" aria-label="Remover item">✕</button></td>
     </tr>`;
-    if (aberto) h += `<tr class="detalhe ${cor}" data-detalhe="${it.id}"><td colspan="9" class="detalhe-conteudo">${htmlEstrutura(it)}</td></tr>`;
+    if (aberto) h += `<tr class="detalhe ${cor}" data-detalhe="${it.id}"><td colspan="9" class="detalhe-conteudo">${htmlDetalhe(it)}</td></tr>`;
     return h;
   }
 
@@ -505,15 +733,15 @@
     const { linhas, t } = calcular(atual);
     $('#vistaItens').innerHTML = `<div class="tabela-rolagem"><table class="tabela itens">
       <thead><tr>
-        <th class="col-exp"></th><th>Código</th><th>Descrição</th><th class="num">Qtd</th>
-        <th class="num">Custo unit.</th><th class="num">Custo total</th><th class="num">Preço sug. unit.</th><th class="num">Preço sug. total</th><th></th>
+        <th class="col-exp"></th><th>Código</th><th class="editavel">Descrição</th><th class="num editavel">Qtd</th>
+        <th class="num">Custo unit.</th><th class="num">Custo total</th><th class="num editavel">Preço sug. unit.</th><th class="num">Preço sug. total</th><th></th>
       </tr></thead>
       <tbody>${linhas.map(htmlLinhaItem).join('')}</tbody>
       <tfoot><tr><td></td><td colspan="4">${linhas.length} item(ns)</td>
         <td class="num" data-calc="tCusto">${moeda(t.custo)}</td><td></td>
         <td class="num" data-calc="tPreco">${moeda(t.preco)}</td><td></td></tr></tfoot>
-    </table></div>
-    <p class="nota-tabela">Clique em ▸ para ver as matérias-primas de cada produto. O preço sugerido é custo × markup, só como referência para o orçamento; digite outro valor para testar um preço (fica destacado em amarelo).</p>`;
+    </table></div>`;
+    for (const l of linhas) if (l.it.tipo === 'avulso' && expandidos.has(l.it.id)) ligarComposicao(l.it);
   }
 
   function htmlConsolidado() {
@@ -538,7 +766,7 @@
         <td class="num">${dataBR(m.data)}</td>
       </tr>`;
     }).join('');
-    const avulsos = atual.itens.filter(it => it.tipo === 'avulso').length;
+    const avulsos = atual.itens.filter(it => it.tipo === 'avulso' && !temComposicao(it)).length;
     return `<div class="tabela-rolagem"><table class="tabela">
       <thead><tr><th>Código</th><th>Matéria-prima</th><th>Un</th><th class="num">Qtd total</th><th class="num">Valor unit.</th>
         <th class="num">Total s/ IPI</th><th class="num">Total c/ IPI</th><th class="num">Última compra</th></tr></thead>
@@ -551,7 +779,8 @@
   // Atualiza só os números (sem redesenhar a tabela, para não perder o campo em edição)
   function atualizarNumeros() {
     const { linhas, t } = calcular(atual);
-    const tbody = $('#vistaItens tbody');
+    // "> tbody" / "> tfoot": as tabelas de matérias-primas abertas (▸) também têm tbody e tfoot
+    const tbody = $('#vistaItens table.itens > tbody');
     if (tbody && vista === 'itens') {
       for (const l of linhas) {
         const tr = tbody.querySelector(`tr[data-id="${l.it.id}"]`);
@@ -565,10 +794,11 @@
         tr.classList.toggle('preco-manual', l.it.precoManual != null);
         if (expandidos.has(l.it.id)) {
           const d = tbody.querySelector(`tr[data-detalhe="${l.it.id}"] .detalhe-conteudo`);
-          if (d) d.innerHTML = htmlEstrutura(l.it);
+          if (d && l.it.tipo === 'avulso') atualizarComposicao(d, l.it);
+          else if (d) d.innerHTML = htmlEstrutura(l.it);
         }
       }
-      const tf = $('#vistaItens tfoot');
+      const tf = $('#vistaItens table.itens > tfoot');
       if (tf) {
         tf.querySelector('[data-calc="tCusto"]').textContent = moeda(t.custo);
         tf.querySelector('[data-calc="tPreco"]').textContent = moeda(t.preco);
@@ -621,6 +851,16 @@
     const vi = $('#vistaItens');
     vi.addEventListener('input', e => {
       const el = e.target;
+      if (el.dataset.editaComp) {
+        const { it, i } = componenteDe(el);
+        const v = numero(el.value);
+        el.classList.toggle('invalido', v == null || v < 0);
+        if (!it || !it.estrutura[i] || v == null || v < 0) return;
+        it.estrutura[i][3] = v;
+        atualizarNumeros();
+        salvar();
+        return;
+      }
       const campo = el.dataset.edita;
       if (!campo) return;
       const it = itemDaLinha(el);
@@ -648,6 +888,12 @@
     });
     vi.addEventListener('change', e => {
       const el = e.target;
+      if (el.dataset.editaComp) {
+        const { it, i } = componenteDe(el);
+        el.classList.remove('invalido');
+        if (it && it.estrutura[i]) el.value = qtdFmt(it.estrutura[i][3]);
+        return;
+      }
       const campo = el.dataset.edita;
       const it = itemDaLinha(el);
       if (!it) return;
@@ -665,6 +911,21 @@
     vi.addEventListener('click', e => {
       const b = e.target.closest('[data-acao]');
       if (!b) return;
+      if (b.dataset.acao === 'salvarEstrutura') {
+        const { it } = componenteDe(b);
+        if (it) salvarEstrutura(it, b);
+        return;
+      }
+      if (b.dataset.acao === 'removerComp') {
+        const { it, i } = componenteDe(b);
+        if (!it) return;
+        it.estrutura.splice(i, 1);
+        salvar();
+        renderItens();
+        renderResumo();
+        renderAvisoPrecos();
+        return;
+      }
       const it = itemDaLinha(b);
       if (!it) return;
       if (b.dataset.acao === 'expandir') {
@@ -720,10 +981,20 @@
   }
 
   // ---------- busca ----------
+  // A busca do topo põe o item escolhido no custeio
   function ligarBusca() {
     const busca = $('#busca');
-    const caixa = $('#resultados');
-    const qtdNova = $('#qtdNova');
+    ligarCampoBusca(busca, $('#resultados'), $('#qtdNova'), {
+      escolher: (r, q) => {
+        adicionar(r, q);
+        busca.focus();
+      },
+    });
+  }
+
+  // Liga um campo de busca à sua lista de resultados (setas, Enter ou clique escolhem o item).
+  // opcoes.tipos: tipos aceitos (todos, se omitido); opcoes.escolher(r, qtd): o que fazer com o item escolhido
+  function ligarCampoBusca(busca, caixa, qtdNova, opcoes) {
     let resultados = [];
     let sel = 0;
     const LIMITE = 40;
@@ -739,12 +1010,12 @@
       }
       const vis = resultados.slice(0, LIMITE);
       caixa.innerHTML = vis.map((r, i) => {
-        const custo = r.tipo === 'produto'
-          ? `custo ${moeda(r.custo.sem)}<br>${r.n} matéria(s)-prima(s)`
-          : `${moeda(r.preco)} / ${esc(r.un)}`;
+        const custo = r.tipo === 'produto' || r.tipo === 'montado'
+          ? `custo ${moeda(r.custo.sem)}<br>${r.n} ${r.tipo === 'produto' ? 'matéria(s)-prima(s)' : 'item(ns) na composição'}`
+          : `${moeda(r.preco)} / ${esc(r.un)}` + (r.tipo === 'cotado' ? `<br>análise ${dataBR(r.data)}` : '');
         const tag = r.tipo === 'produto'
           ? (r.grupo ? `<span class="tag">${esc(r.grupo)}</span>` : '')
-          : '<span class="tag tag-mp">Matéria-prima</span>';
+          : `<span class="tag tag-${r.tipo}">${ROTULO_TIPO[r.tipo]}</span>`;
         return `<div class="res ${i === sel ? 'sel' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}">
           <div class="linha1"><span class="codigo">${esc(r.codigo || '—')}</span>${tag}</div>
           <div class="desc">${esc(r.descricao) || '<em>sem descrição na planilha</em>'}</div>
@@ -760,16 +1031,15 @@
       const r = resultados[i];
       if (!r) return;
       const q = numero(qtdNova.value);
-      adicionar(r, q && q > 0 ? q : 1);
       busca.value = '';
       qtdNova.value = '1';
       resultados = [];
       fechar();
-      busca.focus();
+      opcoes.escolher(r, q && q > 0 ? q : 1);
     }
 
     busca.addEventListener('input', () => {
-      resultados = buscar(busca.value);
+      resultados = buscar(busca.value).filter(r => !opcoes.tipos || opcoes.tipos.includes(r.tipo));
       sel = 0;
       render();
     });
@@ -872,10 +1142,10 @@
       <tr><td>Margem sobre o preço</td><td class="num">${moeda(t.margem)} (${fmtPct.format(t.margemPct)})</td></tr>
     </table>`;
 
-    const produtos = o.itens.filter(it => it.tipo === 'produto');
+    const produtos = o.itens.filter(it => it.tipo === 'produto' || temComposicao(it));
     if (detalhar && produtos.length) {
       h += `<div class="imp-secao">Matérias-primas por produto</div>` + produtos.map(it => `
-        <div class="imp-produto-titulo">${esc(it.codigo)} — ${esc(it.descricao)} · ${qtdFmt(it.qtd)} un. · custo unit. ${moeda(custoEstrutura(it.estrutura).sem)} s/ IPI</div>
+        <div class="imp-produto-titulo">${it.codigo ? esc(it.codigo) + ' — ' : ''}${esc(it.descricao)} · ${qtdFmt(it.qtd)} un. · custo unit. ${moeda(custoEstrutura(it.estrutura).sem)} s/ IPI</div>
         <table class="imp-tabela imp-pequena">
           <thead><tr><th>Código</th><th>Matéria-prima</th><th>Un</th><th class="num">Qtd / unid.</th><th class="num">Qtd total</th>
             <th class="num">Valor unit.</th><th class="num">Total s/ IPI</th></tr></thead>
@@ -913,21 +1183,22 @@
   }
 
   // ---------- exportação para Excel no formato do Modelo.xlsx ----------
-  // Um bloco por produto (como no Modelo.xlsx); matérias-primas avulsas e itens avulsos vão
-  // juntos num bloco "OUTROS ITENS". Peso e dimensões ficam em branco para preencher no Excel.
+  // Um bloco por produto e por item avulso com composição (como no Modelo.xlsx); matérias-primas avulsas,
+  // itens cotados e avulsos sem composição vão juntos num bloco "OUTROS ITENS". Peso e dimensões ficam
+  // em branco para preencher no Excel.
   async function exportarExcel(botao) {
     const o = atual;
     if (!o.itens.length) { avisar('Adicione itens antes de exportar.', 'erro'); return; }
     botao.disabled = true;
     try {
       const JSZip = await carregarScript('lib/jszip.min.js', 'JSZip');
-      const blocos = o.itens.filter(it => it.tipo === 'produto').map(it => ({
+      const blocos = o.itens.filter(it => it.tipo === 'produto' || temComposicao(it)).map(it => ({
         ref: it.codigo,
         descricao: it.descricao,
         qtd: it.qtd,
         itens: it.estrutura.map(r => ({ codigo: r[0], descricao: r[1], un: r[2], qtd: r[3], preco: r[4], ipi: r[5], data: r[6] })),
       }));
-      const outros = o.itens.filter(it => it.tipo !== 'produto');
+      const outros = o.itens.filter(it => it.tipo !== 'produto' && !temComposicao(it));
       if (outros.length) {
         blocos.push({
           ref: '',
@@ -1051,6 +1322,8 @@
       <dt>Carregada em</dt><dd>${dataBR(base.importadoEm)}${hora ? ' às ' + hora : ''}${baseCarregadaNoApp ? '' : ' (base que veio com o app)'}</dd>
       <dt>Produtos</dt><dd>${produtos.toLocaleString('pt-BR')}</dd>
       <dt>Matérias-primas</dt><dd>${indiceMps.length.toLocaleString('pt-BR')}</dd>
+      <dt>Itens cotados</dt><dd>${indiceCotados.length.toLocaleString('pt-BR')} (da planilha de cotações)</dd>
+      <dt>Itens montados</dt><dd>${indiceMontados.length.toLocaleString('pt-BR')} (aba Estruturas da planilha de cotações)</dd>
       <dt>Sem descrição</dt><dd>${semDesc} produto(s) não têm descrição nas abas Aux / IR_Produção</dd>
       <dt>Sem preço</dt><dd>${comSemPreco} produto(s) usam alguma matéria-prima sem preço de compra</dd>
     </dl>`;
@@ -1132,7 +1405,7 @@
     renderBase();
     if (atual) renderAvisoPrecos();
     status.className = 'status-import ok';
-    status.textContent = `Pronto: ${n} produtos e ${indiceMps.length} matérias-primas carregados. Os novos itens já usam estes preços; custeios antigos podem ser atualizados pelo aviso no topo do custeio.`;
+    status.textContent = `Pronto: ${n} produtos, ${indiceMps.length} matérias-primas, ${indiceCotados.length} itens cotados e ${indiceMontados.length} itens montados carregados. Os novos itens já usam estes preços; custeios antigos podem ser atualizados pelo aviso no topo do custeio.`;
   }
 
   async function importarPlanilha(arquivo) {
@@ -1144,7 +1417,11 @@
     await new Promise(r => setTimeout(r, 50));
     try {
       const XLSX = await carregarScript('lib/xlsx.full.min.js', 'XLSX');
-      aplicarBaseNova(window.ImportarPlanilha.importar(XLSX, await arquivo.arrayBuffer(), arquivo.name), status);
+      const nova = window.ImportarPlanilha.importar(XLSX, await arquivo.arrayBuffer(), arquivo.name);
+      // O .xlsx é só a planilha de custos: os itens cotados e montados continuam os que já estavam carregados
+      nova.cotados = base.cotados || [];
+      nova.montados = base.montados || [];
+      aplicarBaseNova(nova, status);
     } catch (e) {
       status.className = 'status-import erro';
       status.textContent = 'Não consegui ler a planilha: ' + e.message;
@@ -1164,13 +1441,26 @@
     botao.disabled = true;
     status.className = 'status-import';
     try {
-      // Campo apagado nesta sessão: usa o valor gravado no app
-      aplicarBaseNova(await window.PlanilhaGoogle.ler({
-        clientId: config.googleClientId.trim() || GOOGLE_PADRAO.googleClientId,
-        planilha: config.googlePlanilha.trim() || GOOGLE_PADRAO.googlePlanilha,
+      const opcoes = {
+        clientId: configGoogle('googleClientId'),
         importador: window.ImportarPlanilha,
         aoAndar: t => { status.textContent = t; },
-      }), status);
+      };
+      const nova = await window.PlanilhaGoogle.ler({ ...opcoes, planilha: configGoogle('googlePlanilha') });
+      let erroCotacoes = '';
+      try {
+        Object.assign(nova, await window.PlanilhaGoogle.lerCotacoes({ ...opcoes, planilha: configGoogle('googleCotacoes') }));
+      } catch (e) {
+        // A planilha de custos vale mesmo sem a de cotações; ficam os itens cotados e montados que já estavam carregados
+        nova.cotados = base.cotados || [];
+        nova.montados = base.montados || [];
+        erroCotacoes = e.message;
+      }
+      aplicarBaseNova(nova, status);
+      if (erroCotacoes) {
+        status.className = 'status-import erro';
+        status.textContent += ` Mas não consegui ler a planilha de cotações: ${erroCotacoes}. Ficaram os itens cotados e montados que já estavam carregados.`;
+      }
     } catch (e) {
       status.className = 'status-import erro';
       status.textContent = 'Não consegui ler a planilha do Google: ' + e.message;

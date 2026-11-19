@@ -57,7 +57,7 @@
             <div class="adicionar">
               <div class="busca">
                 <input id="busca" type="search" autocomplete="off"
-                       placeholder="Buscar produto ou matéria-prima por código ou descrição (ex.: F900, calefator, chapa 430)"
+                       placeholder="Buscar produto, matéria-prima ou item cotado por código ou descrição (ex.: F900, calefator, chapa 430)"
                        aria-label="Buscar produto">
                 <div id="resultados" class="resultados" role="listbox" hidden></div>
               </div>
@@ -160,6 +160,7 @@
               <summary>Configuração do acesso ao Google</summary>
               <div class="grade-campos">
                 <label class="largo">Link da planilha <input data-config="googlePlanilha" autocomplete="off"></label>
+                <label class="largo">Link da planilha de cotações <input data-config="googleCotacoes" autocomplete="off"></label>
                 <label class="largo">ID do cliente OAuth <input data-config="googleClientId" autocomplete="off" placeholder="…apps.googleusercontent.com"></label>
               </div>
               <p class="ajuda"><strong>Configuração inicial (uma vez só)</strong>, com a conta corporativa que tem acesso à planilha:</p>

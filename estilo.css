@@ -15,7 +15,11 @@
   --alerta-claro: #fff4df;
   --ok: #1d7446;
   --ok-claro: #e6f4ec;
-  --listra: #e9f0fa;
+  /* Cores com significado: azul = clicável ou em edição; caixa branca com borda = editável;
+     amarelo = atenção (preço digitado à mão, sem preço); vermelho = excluir. Listras são neutras. */
+  --editavel-borda: #aeb8c6;
+  --listra: #f4f6f9;
+  --detalhe: #f9fafc;
   --raio: 10px;
   --sombra: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .07);
   color-scheme: light;
@@ -228,7 +232,8 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 .tag-mp { background: #eef3e8; color: #46632a; }
-.tag-avulso { background: #f3ecf9; color: #6a3f8f; }
+.tag-cotado { background: #e2f3f1; color: #1f6b63; }
+.tag-avulso, .tag-montado { background: #f3ecf9; color: #6a3f8f; }
 .alerta { color: var(--alerta); font-size: .78rem; font-weight: 500; }
 
 /* ---------- tabelas ---------- */
@@ -251,7 +256,9 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
 .tabela tfoot td { font-weight: 600; background: #f8f9fb; border-top: 1px solid var(--borda); }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tabela .col-exp { width: 34px; padding-right: 0; }
-.tabela tr.aberto > td { background: #fafbfd; }
+.tabela tr.aberto > td { background: var(--detalhe); }
+/* Coluna em que dá para digitar */
+.tabela th.editavel::after { content: " ✎"; color: var(--acento); font-weight: 700; }
 .tabela tr.destaque > td { animation: piscar 1.2s ease-out; }
 @keyframes piscar { from { background: #fff4c2; } to { background: transparent; } }
 
@@ -266,15 +273,20 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
 .itens [data-edita="precoManual"].campo-tabela.num { width: 88px; }
 .campo-desc { display: block; resize: none; overflow: hidden; line-height: 1.35; field-sizing: content; min-height: 0; }
 .itens .sub { font-size: .78rem; color: var(--apagado); margin-top: 2px; padding-left: 7px; }
+/* Campo editável dentro das tabelas: sempre com caixa branca e borda, para não se confundir com
+   os valores calculados (que aparecem como texto solto) */
 .campo-tabela {
   width: 100%;
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid var(--editavel-borda);
+  background: #fff;
   padding: 4px 6px;
   border-radius: 6px;
+  box-shadow: inset 0 1px 2px rgba(16, 24, 40, .07);
+  cursor: text;
 }
-.campo-tabela:hover { border-color: var(--borda-forte); background: #fff; }
-.campo-tabela:focus { border-color: var(--acento); background: #fff; }
+.campo-tabela:hover { border-color: var(--acento); }
+.campo-tabela:focus { border-color: var(--acento); outline: 2px solid var(--acento-claro); outline-offset: 0; }
+.campo-tabela::placeholder { color: var(--apagado); font-style: italic; }
 .campo-tabela.num { text-align: right; width: 96px; font-variant-numeric: tabular-nums; }
 [data-edita="qtd"].campo-tabela.num { width: 72px; }
 .campo-qtd { display: inline-flex; align-items: center; gap: 4px; }
@@ -282,14 +294,28 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
 .campo-preco { display: inline-flex; align-items: center; gap: 2px; }
 .campo-preco .btn-icone { visibility: hidden; }
 tr.preco-manual .campo-preco .btn-icone { visibility: visible; }
-tr.preco-manual [data-edita="precoManual"] { background: var(--alerta-claro); border-color: #f0d7a8; }
+tr.preco-manual [data-edita="precoManual"] { background: var(--alerta-claro); border-color: #d9a54a; }
 
-tr.detalhe > td { padding: 0 10px 12px 44px; background: #fafbfd; }
+/* Setinha ▸: botão azul, para ficar claro que abre as matérias-primas / a composição */
+.btn-icone[data-acao="expandir"] { background: var(--acento-claro); color: var(--acento-escuro); font-weight: 700; }
+.btn-icone[data-acao="expandir"]:hover { background: var(--acento); color: #fff; }
+
+tr.detalhe > td { padding: 0 10px 12px 44px; background: var(--detalhe); }
 .estrutura { width: 100%; border-collapse: collapse; font-size: .82rem; background: #fff; border: 1px solid var(--borda); border-radius: 6px; }
 .estrutura th { font-size: .7rem; text-transform: uppercase; letter-spacing: .03em; color: var(--apagado); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--borda); white-space: nowrap; }
 .estrutura td { padding: 5px 8px; border-bottom: 1px solid #eef0f3; }
 .estrutura tr.sem-preco td { background: var(--alerta-claro); }
 .estrutura tfoot td { font-weight: 600; border-top: 1px solid var(--borda); border-bottom: 0; }
+.estrutura .campo-tabela.num { width: 72px; }
+
+/* Busca dentro da composição de um item avulso: a lista abre no fluxo da página, porque a
+   tabela fica numa caixa com rolagem que cortaria uma lista flutuante */
+.composicao-busca { display: flex; gap: 10px; align-items: flex-end; margin-top: 10px; }
+.composicao-busca .busca input { padding: 7px 10px; font-size: .9rem; }
+.composicao-busca .qtd-nova { font-size: .82rem; }
+.composicao-busca .qtd-nova input { padding: 7px 10px; }
+.composicao-busca .resultados { position: static; margin-top: 4px; max-height: 260px; }
+.composicao-acoes { display: flex; justify-content: flex-end; margin-top: 8px; }
 
 .vazio { padding: 32px 16px; text-align: center; color: var(--suave); border: 1px dashed var(--borda-forte); border-radius: 8px; }
 .ajuda { color: var(--suave); font-size: .88rem; margin: 6px 0 12px; }
@@ -360,7 +386,7 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 .status-import.erro { color: var(--perigo); }
 .status-import.ok { color: var(--ok); }
 .catalogo tbody tr.linha-produto { cursor: pointer; }
-.catalogo tbody tr.linha-produto:hover td { background: #fafbfd; }
+.catalogo tbody tr.linha-produto:hover td { background: var(--detalhe); }
 
 /* ---------- avisos (toasts) ---------- */
 .avisos { position: fixed; left: 16px; bottom: 16px; z-index: 50; display: grid; gap: 8px; max-width: min(380px, calc(100vw - 32px)); }
