@@ -1,0 +1,40 @@
+rules_version = '2';
+
+// Regras do banco do ObraCusto (Firestore).
+// Copie tudo e cole em: console do Firebase → Firestore Database → Regras → Publicar.
+//
+// Só entra quem fez login com a conta Google E tem o e-mail na coleção "permitidos"
+// (um documento por pessoa; o ID do documento é o e-mail, em letras minúsculas).
+// A lista de e-mails fica só no banco, não neste arquivo: o repositório do app é público.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function permitido() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/permitidos/$(request.auth.token.email.lower()));
+    }
+
+    // Custeios compartilhados (o custeio vai como texto JSON no campo "dados")
+    match /custeios/{id} {
+      allow read, delete: if permitido();
+      allow create, update: if permitido() && request.resource.data.dados is string;
+    }
+
+    // Numeração única dos custeios
+    match /contadores/{id} {
+      allow read, write: if permitido();
+    }
+
+    // Quem está com qual custeio aberto: cada pessoa só grava o próprio registro
+    match /presenca/{uid} {
+      allow read: if permitido();
+      allow write: if permitido() && request.auth.uid == uid;
+    }
+
+    // A lista de acesso só muda pelo console do Firebase
+    match /permitidos/{email} {
+      allow read, write: if false;
+    }
+  }
+}

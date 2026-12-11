@@ -13,7 +13,7 @@ Dê dois cliques no atalho **ObraCusto** (o que tem o ícone do app) ou em **Abr
 - **Para encerrar na hora:** use **Fechar ObraCusto.bat**.
 - **Sem o atalho:** ainda dá para abrir o **index.html** direto, mas aí o botão "Atualizar da planilha do Google" não funciona; só o carregamento de arquivo .xlsx.
 
-> **Custeios salvos:** abrir pelo atalho e abrir o index.html direto são endereços diferentes, e cada um guarda os seus custeios separados no navegador. Para levar custeios de um para outro:
+> **Custeios salvos:** com a [nuvem](#custeios-compartilhados-nuvem) ligada, os custeios são os mesmos em qualquer computador e no site; o index.html aberto direto não entra na nuvem. Sem a nuvem, abrir pelo atalho e abrir o index.html direto são endereços diferentes, e cada um guarda os seus custeios separados no navegador. Para levar custeios de um para outro:
 > 1. No endereço antigo, use **Meus custeios → Exportar cópia**.
 > 2. No novo, use **Meus custeios → Importar cópia**.
 
@@ -37,7 +37,42 @@ Dê dois cliques no atalho **ObraCusto** (o que tem o ícone do app) ou em **Abr
    - Matérias-primas avulsas, itens cotados e itens avulsos de custo direto (frete etc.) entram num bloco final **OUTROS ITENS**.
    - No fim vem a linha **TOTAL**, que soma subtotal × quantidade de cada bloco.
 
-Tudo é salvo sozinho no navegador. Os custeios ficam em **Meus custeios**.
+Tudo é salvo sozinho. Com a nuvem ligada, os custeios de toda a equipe ficam em **Custeios**; sem ela, ficam no navegador, em **Meus custeios**.
+
+## Custeios compartilhados (nuvem)
+
+Com o Firebase configurado (veja abaixo), os custeios ficam na nuvem e todos da lista de acesso veem e editam os mesmos custeios, em tempo real.
+
+- **Entrar:** o app abre numa tela de entrada. Clique em **Entrar com o Google** e escolha a conta da empresa. Só entra quem está na lista de acesso; as outras contas veem "não está na lista de acesso" e nenhum dado. O login fica guardado; no topo aparecem o seu nome e o botão **Sair**.
+- **Sair** também apaga a cópia dos custeios guardada no navegador. Use em computador compartilhado.
+- **Tempo real:** o que alguém muda aparece para os outros em cerca de um segundo, com o aviso "Custeio atualizado por Fulano".
+- **Quem está mexendo:** embaixo do título aparece "Aberto agora também por Fulano" e "Última alteração por Fulano". Na lista de **Custeios**, cada linha mostra quem alterou por último e quem está com ele aberto.
+- **Duas pessoas no mesmo custeio ao mesmo tempo:** vale quem salvou por último. Se a sua mudança for por cima da de outra pessoa, o app avisa.
+- **Numeração:** é única para a equipe toda. Um custeio novo aparece como "Custeio novo" e recebe o número quando você preenche o primeiro campo. Custeio novo deixado em branco não vai para a nuvem.
+- **Sem internet:** dá para continuar trabalhando. O status mostra "Sem internet" e as mudanças vão para a nuvem quando a conexão voltar. Um custeio criado sem internet recebe o número quando ela volta.
+- **Custeios de antes da nuvem:** na primeira vez, uma faixa amarela oferece **Enviar para a nuvem** os custeios que estavam só naquele computador. Se o número já existir na nuvem, o custeio recebe um número novo (o aviso mostra a troca, ex.: 0001 → 0045). Os originais ficam guardados à parte no navegador.
+- **Exportar cópia / Importar cópia** continuam funcionando: a cópia leva todos os custeios da equipe, e importar envia os custeios do arquivo para a nuvem.
+- **Excluir** apaga o custeio para toda a equipe.
+- A **base de preços** e as preferências continuam por computador: cada um clica em **Atualizar da planilha do Google**.
+
+### Configurar o Firebase (uma vez só)
+
+Feito com a conta da empresa, no mesmo projeto do Google Cloud que já tem o acesso às planilhas:
+
+1. Entre em **console.firebase.google.com**, clique em criar projeto e escolha **adicionar o Firebase a um projeto do Google Cloud** que já existe: o do ObraCusto. O Google Analytics pode ficar desligado.
+2. **Authentication → Começar → Método de login → Google → Ativar**, escolha o e-mail de suporte e salve.
+3. **Authentication → Configurações → Domínios autorizados → Adicionar domínio:** `victorreis18.github.io` (o `localhost` já vem na lista).
+4. **Firestore Database → Criar banco de dados**, local **southamerica-east1 (São Paulo)**, **modo de produção**.
+5. **Firestore Database → Regras:** apague o que estiver lá, cole todo o conteúdo do arquivo `firestore.rules` e clique em **Publicar**.
+6. **Lista de acesso:** em **Firestore Database → Dados → Iniciar coleção**, use o ID de coleção `permitidos`. Crie **um documento por pessoa**, com o **e-mail em letras minúsculas como ID do documento** (ex.: `fulano@empresa.com.br`) e um campo `nome` (string) com o nome da pessoa. Não esqueça de incluir o seu.
+7. **Configurações do projeto** (engrenagem) **→ Seus apps → ícone `</>` (Web)**, apelido "ObraCusto", sem Hosting. Copie os valores do `firebaseConfig` que aparecem e cole em `FIREBASE_CONFIG`, no começo do `nuvem.js`.
+8. Envie para o GitHub (commit e push). Cada pessoa recarrega o app com **Ctrl+F5**.
+
+**Incluir ou tirar alguém:** crie ou apague o documento da pessoa na coleção `permitidos`. Vale na hora, sem mexer no app.
+
+**Por que é seguro com o repositório público:** a configuração do `nuvem.js` não é senha; o Firebase foi feito para ela ficar no site. Quem protege os dados são o login do Google e as regras do `firestore.rules`, que só deixam ler e gravar quem está na lista. A lista de e-mails fica no banco, não no repositório. Como o público do projeto no Google é "Interno", só contas da empresa conseguem fazer o login.
+
+**Limites do plano gratuito (Spark):** 50 mil leituras e 20 mil gravações por dia e 1 GB de dados. Para uma equipe pequena sobra bastante; se um dia passar, o Firebase para de atender até o dia seguinte (não cobra nada sem um cartão cadastrado). Cada custeio pode ter até cerca de 900 mil caracteres (centenas de itens).
 
 ## Atualizar os preços
 
@@ -115,7 +150,7 @@ Um item avulso montado com matérias-primas e itens cotados pode ser salvo para 
 
 ## Cuidado
 
-Os custeios ficam guardados **no navegador deste computador**. Use **Meus custeios → Exportar cópia** de vez em quando. Se limpar os dados do navegador ou trocar de computador, use **Importar cópia** para recuperar tudo.
+Sem a nuvem, os custeios ficam guardados **no navegador deste computador**. Use **Meus custeios → Exportar cópia** de vez em quando. Se limpar os dados do navegador ou trocar de computador, use **Importar cópia** para recuperar tudo. Com a nuvem, uma **Exportar cópia** de vez em quando também é uma boa segurança a mais.
 
 ## Arquivos
 
@@ -128,6 +163,8 @@ Os custeios ficam guardados **no navegador deste computador**. Use **Meus custei
 | dados.js | preços e estruturas que vieram com o app (gerados da planilha de 22/10/2026) |
 | importar.js | monta a base a partir da planilha (Google ou arquivo .xlsx) |
 | google.js | login Google e leitura da planilha pela Google Sheets API |
+| nuvem.js | custeios compartilhados no Firebase (login, banco, numeração, quem está com o custeio aberto); a configuração do Firebase fica aqui |
+| firestore.rules | regras de acesso do banco, para colar no console do Firebase |
 | exportar.js | gera a planilha de custeio no formato do modelo |
 | modelo.js | o Modelo.xlsx guardado dentro do app, só com a formatação |
 | Modelo.xlsx | o modelo original da exportação |

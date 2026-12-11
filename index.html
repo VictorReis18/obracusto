@@ -20,7 +20,23 @@
       <button type="button" data-tela="base">Base de preços</button>
     </nav>
     <button type="button" id="btnNovo" class="btn primario">+ Novo custeio</button>
+    <div id="usuario" class="usuario" hidden>
+      <span id="usuarioNome" class="usuario-nome"></span>
+      <button type="button" id="btnSair" class="btn pequeno">Sair</button>
+    </div>
   </header>
+  <!-- Com os custeios na nuvem: só entra quem fez login e está na lista de acesso -->
+  <div id="portao" class="portao" hidden>
+    <div class="portao-caixa">
+      <img src="img/logo.png" alt="" class="portao-logo">
+      <h1>ObraCusto</h1>
+      <p id="portaoTexto"></p>
+      <div class="linha-botoes">
+        <button type="button" id="btnEntrar" class="btn primario" hidden>Entrar com o Google</button>
+        <button type="button" id="btnTrocarConta" class="btn" hidden>Entrar com outra conta</button>
+      </div>
+    </div>
+  </div>
   <div id="avisoServidor" class="faixa-servidor" role="alert" hidden>
     O ObraCusto foi encerrado neste computador. Para continuar, abra de novo pelo atalho <strong>ObraCusto</strong>. Nada foi perdido.
   </div>
@@ -28,6 +44,7 @@
   <main>
     <!-- ============ EDITOR ============ -->
     <section id="tela-editor" class="tela">
+      <div id="avisoLocais" class="faixa-aviso" hidden></div>
       <div id="avisoPrecos" class="faixa-aviso" hidden></div>
 
       <div class="layout">
@@ -37,6 +54,7 @@
               <h1 id="tituloOrc">Custeio</h1>
               <span id="statusSalvo" class="status-salvo"></span>
             </div>
+            <div id="infoEquipe" class="info-equipe" hidden></div>
             <div class="grade-campos">
               <label class="largo">Cliente <input data-campo="cliente" autocomplete="off"></label>
               <label class="largo">Obra / projeto <input data-campo="obra" autocomplete="off"></label>
@@ -123,14 +141,14 @@
     <section id="tela-lista" class="tela" hidden>
       <div class="cartao">
         <div class="cartao-topo">
-          <h1>Meus custeios</h1>
+          <h1 id="tituloLista">Meus custeios</h1>
           <input id="filtroLista" type="search" placeholder="Filtrar por nº, cliente ou obra" aria-label="Filtrar custeios">
         </div>
         <div id="lista"></div>
       </div>
       <div class="cartao">
         <h2>Cópia de segurança</h2>
-        <p class="ajuda">Os custeios ficam guardados neste navegador, neste computador. Exporte uma cópia de vez em quando
+        <p class="ajuda" id="ajudaBackup">Os custeios ficam guardados neste navegador, neste computador. Exporte uma cópia de vez em quando
           para não perder nada se o histórico do navegador for limpo, ou para levar para outro computador.</p>
         <div class="linha-botoes">
           <button type="button" class="btn" id="btnBackup">Exportar cópia (.json)</button>
@@ -224,6 +242,7 @@
   <script src="google.js"></script>
   <script src="modelo.js"></script>
   <script src="exportar.js"></script>
+  <script src="nuvem.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -84,6 +84,39 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 main { max-width: 1440px; margin: 0 auto; padding: 20px; }
 
+/* Quem entrou (custeios na nuvem) */
+.usuario { display: flex; align-items: center; gap: 8px; padding-left: 14px; border-left: 1px solid var(--borda); white-space: nowrap; }
+.usuario-nome { font-size: .85rem; color: var(--suave); max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+
+/* Tela de entrada: cobre o app até o login e a lista de custeios chegarem */
+.portao {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--fundo);
+}
+.portao-caixa {
+  width: min(420px, 100%);
+  padding: 28px 26px;
+  text-align: center;
+  background: var(--cartao);
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  box-shadow: var(--sombra);
+}
+.portao-logo { height: 56px; width: auto; margin-bottom: 8px; }
+.portao-caixa p { color: var(--suave); margin: 10px 0 18px; }
+.portao-caixa .linha-botoes { justify-content: center; }
+
+/* Quem mais está no custeio / quem alterou por último */
+.info-equipe { margin: -4px 0 12px; font-size: .85rem; color: var(--suave); }
+.aberto-por { color: var(--ok); font-weight: 600; }
+.lista .sub { font-size: .78rem; color: var(--apagado); margin-top: 2px; }
+.lista .sub.aberto-por { color: var(--ok); }
+
 /* Faixa fixa no rodapé da tela quando o servidor local foi encerrado */
 .faixa-servidor {
   position: fixed;

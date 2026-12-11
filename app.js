@@ -6,7 +6,10 @@
  *
  * No código, cada custeio é chamado de "orçamento" (orcs / atual), como nos dados já salvos.
  *
- * Tudo fica salvo no navegador (localStorage). Nada é enviado para a internet.
+ * Onde os custeios ficam:
+ *   - com o Firebase configurado (nuvem.js): na nuvem, compartilhados em tempo real com quem está na lista de acesso;
+ *   - sem ele: só neste navegador (localStorage).
+ * A base de preços e as preferências ficam sempre neste navegador.
  */
 (function () {
   'use strict';
@@ -89,7 +92,16 @@
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
 
-  const numOrc = n => String(n).padStart(4, '0');
+  // Na nuvem, um custeio novo só recebe número quando é salvo pela primeira vez (n = null até lá)
+  const numOrc = n => (n == null ? '—' : String(n).padStart(4, '0'));
+
+  // Custeio criado e nunca preenchido
+  const vazio = o => !(o.itens.length || o.cliente || o.obra || o.contato || o.obs);
+
+  function dataHora(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
 
   function avisar(msg, tipo) {
     const el = document.createElement('div');
@@ -244,7 +256,10 @@
     googleClientId: '770239984969-rqjgh1c2frtst0qgm324u2fekgb2u50j.apps.googleusercontent.com',
   };
 
-  let orcs = ler(CHAVES.orcs, []);
+  // Custeios compartilhados na nuvem (Firebase), quando o nuvem.js está configurado
+  const nuvem = !!(window.Nuvem && window.Nuvem.configurada);
+
+  let orcs = nuvem ? [] : ler(CHAVES.orcs, []);
   let config = Object.assign({
     proximoNumero: 1,
     markupPadrao: 1,
@@ -269,23 +284,361 @@
 
   let timerSalvar = null;
   function salvar() {
-    if (atual) atual.atualizadoEm = new Date().toISOString();
+    if (atual) {
+      atual.atualizadoEm = new Date().toISOString();
+      if (nuvem) sujos.add(atual.id);
+    }
     $('#statusSalvo').textContent = 'Salvando…';
     clearTimeout(timerSalvar);
-    timerSalvar = setTimeout(salvarAgora, 300);
+    timerSalvar = setTimeout(salvarAgora, nuvem ? 700 : 300);
   }
   function salvarAgora() {
     clearTimeout(timerSalvar);
     timerSalvar = null;
-    if (gravar(CHAVES.orcs, orcs)) $('#statusSalvo').textContent = 'Salvo neste computador';
+    if (nuvem) enviarSujos();
+    else if (gravar(CHAVES.orcs, orcs)) $('#statusSalvo').textContent = 'Salvo neste computador';
   }
-  window.addEventListener('beforeunload', () => { if (timerSalvar) salvarAgora(); });
+  window.addEventListener('beforeunload', e => {
+    if (timerSalvar) salvarAgora();
+    // Na nuvem: avisa se ainda há mudança que não saiu deste computador
+    if (nuvem && usuario && (sujos.size || (enviando && navigator.onLine))) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  // ============================================================
+  // Nuvem (Firebase): custeios compartilhados com a equipe
+  // ============================================================
+  // Cada mudança marca o custeio como "sujo"; salvarAgora envia os sujos. O que chega de outras pessoas
+  // entra em receberCusteios. Se duas pessoas mexem no mesmo custeio ao mesmo tempo, vale quem salvou por último.
+
+  let usuario = null;               // { uid, email, nome } de quem entrou
+  let carregou = false;             // já recebeu a primeira lista de custeios da nuvem
+  const sujos = new Set();          // ids com mudança ainda não enviada
+  const minhasRevs = new Set();     // versões gravadas por este navegador (a confirmação delas não é mudança de outra pessoa)
+  const autores = new Map();        // id → { email, nome } de quem salvou por último
+  const numerando = new Set();      // ids esperando número
+  let enviando = 0;                 // gravações que o servidor ainda não confirmou
+  let presencas = [];               // quem mais está com o app aberto, e em qual custeio
+  let avisoLocaisFechado = false;
+  const PRESENCA_INTERVALO = 2 * 60000;
+  const PRESENCA_VALIDADE = 5 * 60000 + 30000;
+
+  const maiorNumero = () => Math.max(0, ...orcs.map(o => o.numero || 0));
+  const nomeDe = p => (p && (p.nome || p.email)) || 'Outra pessoa';
+
+  function statusNuvem() {
+    if (sujos.size || timerSalvar) return 'Salvando…';
+    if (enviando) return navigator.onLine ? 'Enviando…' : 'Sem internet: guardado neste computador, vai para a nuvem quando a conexão voltar';
+    return 'Salvo na nuvem';
+  }
+  const mostrarStatus = () => { $('#statusSalvo').textContent = nuvem ? statusNuvem() : 'Salvo neste computador'; };
+
+  function enviarSujos() {
+    if (!usuario) return;
+    for (const id of Array.from(sujos)) {
+      const o = orcs.find(x => x.id === id);
+      if (!o) { sujos.delete(id); continue; }
+      // Custeio novo: primeiro pega o número, depois grava (numerar grava no fim)
+      if (o.numero == null && navigator.onLine) { numerar(id); continue; }
+      sujos.delete(id);
+      gravarNaNuvem(o);
+    }
+    mostrarStatus();
+  }
+
+  function gravarNaNuvem(o) {
+    const rev = novoId();
+    minhasRevs.add(rev);
+    autores.set(o.id, { email: usuario.email, nome: usuario.nome });
+    enviando++;
+    window.Nuvem.salvarCusteio(o, rev)
+      .catch(e => avisar(`Não consegui salvar o custeio nº ${numOrc(o.numero)} na nuvem: ${window.Nuvem.explicar(e)}`, 'erro'))
+      .finally(() => { enviando--; mostrarStatus(); });
+  }
+
+  async function numerar(id) {
+    if (numerando.has(id)) return;
+    numerando.add(id);
+    let n = null;
+    try {
+      n = await window.Nuvem.reservarNumero(maiorNumero() + 1);
+    } catch (e) {
+      // Sem conexão: grava sem número agora e tenta de novo na próxima mudança
+    }
+    numerando.delete(id);
+    const o = orcs.find(x => x.id === id);
+    if (!o || !usuario) return;
+    if (n != null && o.numero == null) o.numero = n;
+    sujos.delete(id);
+    gravarNaNuvem(o);
+    if (o === atual) renderTitulo();
+    if (!$('#tela-lista').hidden) renderLista();
+    mostrarStatus();
+  }
+
+  // Mudanças que chegam da nuvem (de outras pessoas, de outra aba ou, na primeira vez, a lista toda)
+  function receberCusteios(mudancas) {
+    let atualMudouPor = null;
+    let atualSumiu = false;
+    for (const m of mudancas) {
+      if (m.tipo !== 'removed' && m.por) autores.set(m.id, m.por);
+      if (m.local) continue; // o que este navegador acabou de gravar
+      const i = orcs.findIndex(o => o.id === m.id);
+      if (m.tipo === 'removed') {
+        if (i >= 0) {
+          if (orcs[i] === atual) atualSumiu = true;
+          orcs.splice(i, 1);
+        }
+        sujos.delete(m.id);
+        autores.delete(m.id);
+        continue;
+      }
+      if (!m.dados || minhasRevs.has(m.rev)) continue; // gravação deste navegador, confirmada
+      if (i < 0) { orcs.push(m.dados); continue; }
+      if (sujos.has(m.id)) {
+        // Mudança feita aqui e ainda não enviada: ela vai por cima da outra
+        if (orcs[i] === atual && carregou) avisar(`${nomeDe(m.por)} também alterou este custeio agora há pouco. Ficou valendo a sua versão.`, 'erro');
+        continue;
+      }
+      if (orcs[i] === atual) { atual = m.dados; atualMudouPor = m.por; }
+      orcs[i] = m.dados;
+    }
+
+    if (!carregou) {
+      carregou = true;
+      $('#portao').hidden = true;
+      abrirInicial();
+      return;
+    }
+    if (atualSumiu) {
+      avisar('O custeio que estava aberto foi excluído por outra pessoa.', 'erro');
+      abrir(maisRecente() || criarOrcamento());
+    } else if (atualMudouPor) {
+      redesenharMantendoFoco();
+      avisar(`Custeio atualizado por ${nomeDe(atualMudouPor)}.`);
+    }
+    if (!$('#tela-lista').hidden) renderLista();
+    renderEquipe();
+  }
+
+  const maisRecente = () => orcs.slice().sort((a, b) => (b.atualizadoEm || '').localeCompare(a.atualizadoEm || ''))[0];
+
+  // Redesenha o custeio aberto sem tirar o cursor do campo em que a pessoa está
+  function redesenharMantendoFoco() {
+    const el = document.activeElement;
+    let seletor = null, ini = null, fim = null;
+    if (el && el.closest && el.closest('#vistaItens')) {
+      const det = el.closest('tr[data-detalhe]');
+      const comp = el.closest('tr[data-comp]');
+      const tr = el.closest('tr[data-id]');
+      const linha = det ? `tr[data-detalhe="${det.dataset.detalhe}"]${comp ? ` tr[data-comp="${comp.dataset.comp}"]` : ''}`
+        : tr ? `tr[data-id="${tr.dataset.id}"]` : null;
+      const proprio = el.dataset.edita ? `[data-edita="${el.dataset.edita}"]`
+        : el.dataset.editaComp ? `[data-edita-comp="${el.dataset.editaComp}"]`
+        : el.classList.contains('campo-busca') ? '.campo-busca'
+        : el.classList.contains('campo-qtd-comp') ? '.campo-qtd-comp' : null;
+      if (linha && proprio) seletor = `#vistaItens ${linha} ${proprio}`;
+      try { ini = el.selectionStart; fim = el.selectionEnd; } catch (e) { /* campo sem cursor */ }
+    }
+    renderEditor();
+    const novo = seletor && $(seletor);
+    if (novo) {
+      novo.focus();
+      try { if (ini != null) novo.setSelectionRange(ini, fim); } catch (e) { /* campo sem cursor */ }
+    }
+  }
+
+  // Quem mais está com este custeio aberto agora (fora a própria pessoa)
+  function outrosNoCusteio(id) {
+    const agora = Date.now();
+    const nomes = presencas.filter(p => p.custeio === id && agora - p.em < PRESENCA_VALIDADE).map(nomeDe);
+    return Array.from(new Set(nomes));
+  }
+
+  function avisarPresenca() {
+    if (!nuvem || !usuario || document.visibilityState !== 'visible') return;
+    window.Nuvem.marcarPresenca(atual ? atual.id : null).catch(() => {});
+  }
+
+  function renderEquipe() {
+    const el = $('#infoEquipe');
+    if (!nuvem || !usuario || !atual) { el.hidden = true; return; }
+    const partes = [];
+    const outros = outrosNoCusteio(atual.id);
+    if (outros.length) partes.push(`<span class="aberto-por">Aberto agora também por ${esc(outros.join(', '))}</span>`);
+    const autor = autores.get(atual.id);
+    if (autor && autor.email !== usuario.email) {
+      partes.push(`Última alteração por ${esc(nomeDe(autor))}${atual.atualizadoEm ? ' em ' + dataHora(atual.atualizadoEm) : ''}`);
+    }
+    el.innerHTML = partes.join(' · ');
+    el.hidden = !partes.length;
+  }
+
+  function renderUsuario() {
+    $('#usuario').hidden = !usuario;
+    $('#usuarioNome').textContent = usuario ? usuario.nome : '';
+    $('#usuarioNome').title = usuario ? usuario.email : '';
+  }
+
+  function mostrarPortao(texto, botoes) {
+    botoes = botoes || {};
+    $('#portao').hidden = false;
+    $('#portaoTexto').textContent = texto;
+    $('#btnEntrar').hidden = !botoes.entrar;
+    $('#btnTrocarConta').hidden = !botoes.trocar;
+  }
+
+  // Envia custeios (deste computador ou de uma cópia .json) para a nuvem.
+  // Já existe lá: fica a versão alterada por último. Número que já é de outro custeio: recebe um número novo.
+  async function enviarParaNuvem(lista) {
+    if (!navigator.onLine) throw new Error('sem conexão com a internet');
+    const usados = new Set(orcs.map(o => o.numero).filter(n => n != null));
+    const r = { novos: 0, atualizados: 0, iguais: 0, renumerados: [] };
+    for (const orig of lista) {
+      if (!orig || !orig.id || !Array.isArray(orig.itens) || vazio(orig)) continue;
+      const o = JSON.parse(JSON.stringify(orig));
+      const i = orcs.findIndex(x => x.id === o.id);
+      if (i >= 0) {
+        const existente = orcs[i];
+        if ((o.atualizadoEm || '') <= (existente.atualizadoEm || '')) { r.iguais++; continue; }
+        o.numero = existente.numero;
+        orcs[i] = o;
+        if (existente === atual) atual = o;
+        r.atualizados++;
+      } else {
+        if (o.numero == null || usados.has(o.numero)) {
+          const antigo = o.numero;
+          o.numero = await window.Nuvem.reservarNumero(maiorNumero() + 1);
+          if (antigo != null) r.renumerados.push(`${numOrc(antigo)} → ${numOrc(o.numero)}`);
+        }
+        usados.add(o.numero);
+        orcs.push(o);
+        r.novos++;
+      }
+      gravarNaNuvem(o);
+    }
+    if (r.novos) await window.Nuvem.ajustarContador(maiorNumero() + 1);
+    return r;
+  }
+
+  const textoEnvio = r => [
+    `${r.novos} novo(s)`,
+    r.atualizados ? `${r.atualizados} atualizado(s)` : '',
+    r.iguais ? `${r.iguais} já estava(m) na nuvem` : '',
+  ].filter(Boolean).join(', ') + '.' + (r.renumerados.length ? ` Número já usado na nuvem, trocado: ${r.renumerados.join(', ')}.` : '');
+
+  // Custeios de antes do compartilhamento, que só existem neste navegador
+  const custeiosLocais = () => ler(CHAVES.orcs, []).filter(o => o && Array.isArray(o.itens) && !vazio(o) && !orcs.some(x => x.id === o.id));
+
+  function renderAvisoLocais() {
+    const el = $('#avisoLocais');
+    const n = nuvem && usuario && carregou && !avisoLocaisFechado ? custeiosLocais().length : 0;
+    el.hidden = !n;
+    if (!n) return;
+    el.innerHTML = `<span>Este computador tem <strong>${n} custeio(s)</strong> de antes do compartilhamento, que só existem aqui.
+      Envie para a nuvem para a equipe ver.</span>
+      <span class="linha-botoes">
+        <button type="button" class="btn pequeno primario" data-acao="enviarLocais">Enviar para a nuvem</button>
+        <button type="button" class="btn pequeno" data-acao="fecharLocais">Agora não</button>
+      </span>`;
+  }
+
+  async function enviarLocais(botao) {
+    botao.disabled = true;
+    try {
+      const r = await enviarParaNuvem(custeiosLocais());
+      // Guarda os originais à parte (por segurança) e tira da lista deste navegador, para não oferecer de novo
+      try {
+        localStorage.setItem(CHAVES.orcs + '.enviados', localStorage.getItem(CHAVES.orcs) || '[]');
+        localStorage.removeItem(CHAVES.orcs);
+      } catch (e) { /* sem acesso ao armazenamento */ }
+      avisar('Custeios enviados para a nuvem: ' + textoEnvio(r), 'ok');
+      renderAvisoLocais();
+      if (!$('#tela-lista').hidden) renderLista();
+    } catch (e) {
+      avisar('Não consegui enviar: ' + window.Nuvem.explicar(e), 'erro');
+      botao.disabled = false;
+    }
+  }
+
+  async function iniciarNuvem() {
+    if (location.protocol === 'file:') {
+      mostrarPortao('Os custeios da equipe ficam na nuvem. Para entrar, feche esta aba e abra o app pelo atalho “ObraCusto” (ou “Abrir ObraCusto.bat”).');
+      return;
+    }
+    mostrarPortao('Conectando…');
+    try {
+      await window.Nuvem.iniciar();
+    } catch (e) {
+      mostrarPortao(`Não consegui carregar o Firebase (${e.message}). Confira a internet e recarregue a página.`);
+      return;
+    }
+    let pararCusteios = null;
+    let pararPresenca = null;
+    window.Nuvem.aoMudarUsuario(u => {
+      if (pararCusteios) pararCusteios();
+      if (pararPresenca) pararPresenca();
+      pararCusteios = pararPresenca = null;
+      usuario = u;
+      carregou = false;
+      orcs = [];
+      atual = null;
+      sujos.clear();
+      minhasRevs.clear();
+      autores.clear();
+      presencas = [];
+      renderUsuario();
+      if (!u) {
+        mostrarPortao('Entre com a sua conta Google da empresa para ver e editar os custeios da equipe.', { entrar: true });
+        return;
+      }
+      mostrarPortao(`Carregando os custeios… (${u.email})`);
+      pararCusteios = window.Nuvem.ouvirCusteios(receberCusteios, e => {
+        if (e && e.code === 'permission-denied') {
+          mostrarPortao(`A conta ${u.email} não está na lista de acesso do ObraCusto. Peça ao responsável para incluir o seu e-mail.`, { trocar: true });
+        } else {
+          mostrarPortao('Não consegui carregar os custeios: ' + window.Nuvem.explicar(e), { trocar: true });
+        }
+      });
+      pararPresenca = window.Nuvem.ouvirPresenca(lista => {
+        presencas = lista;
+        renderEquipe();
+        if (!$('#tela-lista').hidden) renderLista();
+      });
+    });
+
+    $('#btnEntrar').addEventListener('click', () => {
+      window.Nuvem.entrar().catch(e => mostrarPortao('Não consegui entrar: ' + window.Nuvem.explicar(e) + '.', { entrar: true }));
+    });
+    $('#btnTrocarConta').addEventListener('click', () => window.Nuvem.sair());
+    // Sair apaga a cópia guardada neste navegador: antes, espera as últimas mudanças chegarem à nuvem
+    $('#btnSair').addEventListener('click', async () => {
+      salvarAgora();
+      for (let i = 0; i < 30 && (enviando || sujos.size); i++) await new Promise(r => setTimeout(r, 100));
+      if ((enviando || sujos.size)
+        && !confirm('Algumas mudanças ainda não chegaram à nuvem (falta internet?). Se sair agora, elas se perdem. Sair mesmo assim?')) return;
+      window.Nuvem.marcarPresenca(null).catch(() => {}).then(() => window.Nuvem.sair());
+    });
+
+    setInterval(() => { avisarPresenca(); renderEquipe(); }, PRESENCA_INTERVALO);
+    document.addEventListener('visibilitychange', avisarPresenca);
+    window.addEventListener('pagehide', () => { if (usuario) window.Nuvem.marcarPresenca(null).catch(() => {}); });
+    window.addEventListener('online', () => {
+      // Custeio criado sem internet foi gravado sem número: pega o número agora
+      for (const o of orcs) if (o.numero == null && autores.has(o.id)) sujos.add(o.id);
+      if (sujos.size) salvarAgora();
+      mostrarStatus();
+    });
+    window.addEventListener('offline', mostrarStatus);
+  }
 
   function criarOrcamento() {
     const agora = new Date().toISOString();
     const o = {
       id: novoId(),
-      numero: config.proximoNumero++,
+      numero: nuvem ? null : config.proximoNumero++,
       criadoEm: agora,
       atualizadoEm: agora,
       cliente: '',
@@ -356,11 +709,23 @@
   }
 
   function abrir(o) {
+    // Na nuvem, custeio novo deixado em branco não fica na lista (ele nunca foi gravado)
+    if (nuvem && atual && atual !== o && atual.numero == null && !autores.has(atual.id) && !sujos.has(atual.id) && vazio(atual)) {
+      orcs = orcs.filter(x => x !== atual);
+    }
     atual = o;
     config.ultimoId = o.id;
     salvarConfig();
     expandidos.clear();
     renderEditor();
+    avisarPresenca();
+  }
+
+  // Ao iniciar: o último custeio aberto neste computador, ou o alterado mais recentemente, ou um novo
+  function abrirInicial() {
+    const ultimo = orcs.find(o => o.id === config.ultimoId) || (nuvem ? maisRecente() : orcs[0]);
+    if (ultimo) abrir(ultimo);
+    else { abrir(criarOrcamento()); if (!nuvem) salvarAgora(); }
   }
 
   function adicionar(r, qtd, confirmar) {
@@ -514,18 +879,20 @@
       const k = el.dataset.campo;
       let v = atual[k];
       if (k === 'markup') v = fmtQtd.format(v || 0);
-      el.value = v == null ? '' : v;
+      v = v == null ? '' : String(v);
+      if (el.value !== v) el.value = v; // sem mexer no cursor de quem está no campo
       el.classList.remove('invalido');
     }
     renderTitulo();
     renderAvisoPrecos();
     renderItens();
     renderResumo();
-    $('#statusSalvo').textContent = 'Salvo neste computador';
+    mostrarStatus();
+    if (nuvem) { renderEquipe(); renderAvisoLocais(); }
   }
 
   function renderTitulo() {
-    $('#tituloOrc').textContent = `Custeio nº ${numOrc(atual.numero)}` + (atual.cliente ? ` · ${atual.cliente}` : '');
+    $('#tituloOrc').textContent = (atual.numero == null ? 'Custeio novo' : `Custeio nº ${numOrc(atual.numero)}`) + (atual.cliente ? ` · ${atual.cliente}` : '');
   }
 
   function renderAvisoPrecos() {
@@ -970,6 +1337,8 @@
       else if (acao === 'exportarExcel') exportarExcel(b);
       else if (acao === 'duplicar') duplicar(atual);
       else if (acao === 'excluir') excluir(atual);
+      else if (acao === 'enviarLocais') enviarLocais(b);
+      else if (acao === 'fecharLocais') { avisoLocaisFechado = true; renderAvisoLocais(); }
     });
 
     ligarBusca();
@@ -1067,22 +1436,31 @@
   function duplicar(o) {
     const copia = JSON.parse(JSON.stringify(o));
     const agora = new Date().toISOString();
-    Object.assign(copia, { id: novoId(), numero: config.proximoNumero++, criadoEm: agora, atualizadoEm: agora, data: hoje() });
+    Object.assign(copia, { id: novoId(), numero: nuvem ? null : config.proximoNumero++, criadoEm: agora, atualizadoEm: agora, data: hoje() });
     copia.itens.forEach(it => { it.id = novoId(); });
     orcs.unshift(copia);
+    if (nuvem) sujos.add(copia.id); // o número vem da nuvem ao gravar
     salvarConfig();
     salvarAgora();
     abrir(copia);
     mostrarTela('editor');
-    avisar(`Cópia criada: custeio nº ${numOrc(copia.numero)}`, 'ok');
+    avisar(copia.numero == null ? 'Cópia criada.' : `Cópia criada: custeio nº ${numOrc(copia.numero)}`, 'ok');
   }
 
   function excluir(o) {
-    const nome = `nº ${numOrc(o.numero)}${o.cliente ? ' (' + o.cliente + ')' : ''}`;
-    if (!confirm(`Excluir o custeio ${nome}? Isso não pode ser desfeito.`)) return;
+    const nome = o.numero == null ? 'novo' : `nº ${numOrc(o.numero)}${o.cliente ? ' (' + o.cliente + ')' : ''}`;
+    const aviso = nuvem ? 'Ele some para toda a equipe e não pode ser desfeito.' : 'Isso não pode ser desfeito.';
+    if (!confirm(`Excluir o custeio ${nome}? ${aviso}`)) return;
     orcs = orcs.filter(x => x !== o);
-    salvarAgora();
-    if (atual === o) abrir(orcs[0] || criarOrcamento());
+    if (nuvem) {
+      sujos.delete(o.id);
+      if (autores.has(o.id)) {
+        window.Nuvem.excluirCusteio(o.id).catch(e => avisar('Não consegui excluir na nuvem: ' + window.Nuvem.explicar(e), 'erro'));
+      }
+    } else {
+      salvarAgora();
+    }
+    if (atual === o) abrir((nuvem ? maisRecente() : orcs[0]) || criarOrcamento());
     if (!$('#tela-lista').hidden) renderLista();
     avisar(`Custeio ${nome} excluído.`);
   }
@@ -1242,15 +1620,18 @@
       <thead><tr><th>Nº</th><th>Data</th><th>Cliente</th><th>Obra / projeto</th><th class="num">Itens</th><th class="num">Custo total</th><th class="num">Preço sugerido</th><th>Alterado em</th><th></th></tr></thead>
       <tbody>${lista.map(o => {
         const { t } = calcular(o);
+        const outros = nuvem ? outrosNoCusteio(o.id) : [];
+        const autor = nuvem && autores.get(o.id);
         return `<tr data-orc="${o.id}" class="${o === atual ? 'atual' : ''}">
         <td class="codigo">${numOrc(o.numero)}</td>
         <td>${dataBR(o.data)}</td>
-        <td>${esc(o.cliente) || '<span class="alerta">sem cliente</span>'}</td>
+        <td>${esc(o.cliente) || '<span class="alerta">sem cliente</span>'}
+          ${outros.length ? `<div class="sub aberto-por">aberto agora por ${esc(outros.join(', '))}</div>` : ''}</td>
         <td>${esc(o.obra)}</td>
         <td class="num">${o.itens.length}</td>
         <td class="num">${moeda(t.custo)}</td>
         <td class="num">${moeda(t.preco)}</td>
-        <td>${dataBR(o.atualizadoEm)}</td>
+        <td>${dataBR(o.atualizadoEm)}${autor ? `<div class="sub">por ${esc(nomeDe(autor))}</div>` : ''}</td>
         <td class="acoes">
           <button type="button" class="btn pequeno" data-acao="abrir">Abrir</button>
           <button type="button" class="btn pequeno" data-acao="duplicar">Duplicar</button>
@@ -1277,7 +1658,7 @@
 
     $('#btnBackup').addEventListener('click', () => {
       salvarAgora();
-      const dados = { app: 'orcamentos', versao: 1, exportadoEm: new Date().toISOString(), orcamentos: orcs, config };
+      const dados = { app: 'orcamentos', versao: 1, exportadoEm: new Date().toISOString(), orcamentos: orcs.filter(o => !vazio(o)), config };
       baixar(`custeios-backup-${hoje()}.json`, JSON.stringify(dados, null, 1), 'application/json');
     });
     $('#btnRestaurar').addEventListener('click', () => $('#arquivoBackup').click());
@@ -1288,8 +1669,17 @@
       try {
         const dados = JSON.parse(await f.text());
         if (!dados || !Array.isArray(dados.orcamentos)) throw new Error('arquivo não é uma cópia deste app');
+        if (nuvem) {
+          salvarAgora();
+          const r = await enviarParaNuvem(dados.orcamentos);
+          if (atual && !orcs.includes(atual)) abrir(maisRecente() || criarOrcamento());
+          else renderEditor();
+          renderLista();
+          avisar('Cópia enviada para a nuvem: ' + textoEnvio(r), 'ok');
+          return;
+        }
         // Descarta orçamentos em branco (criados automaticamente) para não duplicar numeração
-        orcs = orcs.filter(o => o.itens.length || o.cliente || o.obra || o.obs);
+        orcs = orcs.filter(o => !vazio(o));
         let novos = 0, substituidos = 0;
         for (const o of dados.orcamentos) {
           const i = orcs.findIndex(x => x.id === o.id);
@@ -1556,6 +1946,7 @@
 
     $$('.abas [data-tela]').forEach(b => b.addEventListener('click', () => mostrarTela(b.dataset.tela)));
     $('#btnNovo').addEventListener('click', () => {
+      if (nuvem && !carregou) return;
       salvarAgora();
       abrir(criarOrcamento());
       salvarAgora();
@@ -1567,9 +1958,16 @@
     ligarLista();
     ligarBase();
 
-    const ultimo = orcs.find(o => o.id === config.ultimoId) || orcs[0];
-    if (ultimo) abrir(ultimo);
-    else { abrir(criarOrcamento()); salvarAgora(); }
+    if (nuvem) {
+      // Os custeios chegam depois do login (receberCusteios abre o primeiro)
+      $('[data-tela="lista"]').textContent = 'Custeios';
+      $('#tituloLista').textContent = 'Custeios da equipe';
+      $('#ajudaBackup').textContent = 'Os custeios ficam na nuvem e aparecem para toda a equipe. A cópia (.json) é uma segurança a mais: '
+        + 'guarda todos os custeios num arquivo. “Importar cópia” envia os custeios do arquivo para a nuvem.';
+      iniciarNuvem();
+    } else {
+      abrirInicial();
+    }
 
     // Primeiro acesso (ex.: no site publicado, que não traz preços embutidos): vai direto para a base
     if (!Object.keys(base.produtos).length) {
