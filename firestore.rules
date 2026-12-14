@@ -21,6 +21,22 @@ service cloud.firestore {
       allow create, update: if permitido() && request.resource.data.dados is string;
     }
 
+    // Itens cotados (pesquisados, ainda não comprados), cadastrados no app
+    match /cotados/{id} {
+      allow read, delete: if permitido();
+      allow create, update: if permitido()
+        && request.resource.data.descricao is string
+        && request.resource.data.preco is number;
+    }
+
+    // Itens montados (composição de um item avulso), salvos no app
+    match /montados/{id} {
+      allow read, delete: if permitido();
+      allow create, update: if permitido()
+        && request.resource.data.descricao is string
+        && request.resource.data.pecas is list;
+    }
+
     // Numeração única dos custeios
     match /contadores/{id} {
       allow read, write: if permitido();

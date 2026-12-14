@@ -25,11 +25,11 @@ Dê dois cliques no atalho **ObraCusto** (o que tem o ícone do app) ou em **Abr
 4. A aba **Matéria-prima total** soma as matérias-primas de todos os produtos.
 5. O **Resumo do custeio** mostra o custo s/ IPI, o IPI e o custo c/ IPI. Em "Custo considerado", escolha qual deles vale como **custo total**.
 6. **Referência para o orçamento**: com um markup, o app sugere um preço e mostra a margem. Para testar outro preço, digite o valor direto na coluna "Preço sug. unit.".
-7. **Itens que nunca foram comprados** (e por isso não estão na planilha de custos): cadastre na planilha de cotações (veja [Itens cotados](#itens-cotados)). Eles aparecem na busca com a etiqueta **Cotado**.
+7. **Itens que nunca foram comprados** (e por isso não estão na planilha de custos): se a busca não achar, clique em **+ Cadastrar “…” como item cotado novo** no fim da lista (ou tecle **Enter**), preencha unidade e valor, e o item já entra no custeio. Eles também podem ser cadastrados em **Cadastro de itens** e aparecem na busca com a etiqueta **Cotado** (veja [Itens cotados](#itens-cotados)).
 8. **+ Item avulso** serve para custos fora das planilhas: frete, instalação, mão de obra etc. Ele pode ser usado de dois jeitos:
    - **Custo direto:** digite o custo unitário na linha do item.
-   - **Montado com matérias-primas:** clique em **▸** no item avulso e use a busca que aparece embaixo para acrescentar matérias-primas e itens cotados, com a quantidade por unidade do item. O custo unitário passa a ser a soma deles, como num produto. Dá para mudar a quantidade de cada um ou tirar com **✕**. Se tirar todos, volta a valer o custo digitado.
-   - **Para reaproveitar um item montado** em outros custeios (e para a equipe toda), clique em **Salvar estrutura na planilha de cotações**. Veja [Itens montados](#itens-montados).
+   - **Montado com matérias-primas:** clique em **▸** no item avulso e use a busca que aparece embaixo para acrescentar matérias-primas e itens cotados, com a quantidade por unidade do item. Peça que ainda não existe pode ser cadastrada ali mesmo, pela opção **+ Cadastrar**. O custo unitário passa a ser a soma das peças, como num produto. Dá para mudar a quantidade de cada uma ou tirar com **✕**. Se tirar todas, volta a valer o custo digitado.
+   - **Para reaproveitar um item montado** em outros custeios (e para a equipe toda), clique em **Salvar como item montado**. Veja [Itens montados](#itens-montados).
 9. **Imprimir custeio / salvar PDF** gera o relatório interno. Marque "Detalhar matérias-primas de cada produto" para incluir a lista de cada produto.
 10. **Exportar para Excel (modelo)** gera um .xlsx no formato do Modelo.xlsx, com um bloco por produto (e por item avulso montado com matérias-primas): REF, produto, quantidade, subtotal sem e com IPI e a tabela de matérias-primas. Detalhes:
    - **Peso Liq. Kg** e **L x A x P (mm)** saem em branco, porque a planilha de custos não tem esses dados. Preencha no Excel.
@@ -63,7 +63,7 @@ Feito com a conta da empresa, no mesmo projeto do Google Cloud que já tem o ace
 2. **Authentication → Começar → Método de login → Google → Ativar**, escolha o e-mail de suporte e salve.
 3. **Authentication → Configurações → Domínios autorizados → Adicionar domínio:** `victorreis18.github.io` (o `localhost` já vem na lista).
 4. **Firestore Database → Criar banco de dados**, local **southamerica-east1 (São Paulo)**, **modo de produção**.
-5. **Firestore Database → Regras:** apague o que estiver lá, cole todo o conteúdo do arquivo `firestore.rules` e clique em **Publicar**.
+5. **Firestore Database → Regras:** apague o que estiver lá, cole todo o conteúdo do arquivo `firestore.rules` e clique em **Publicar**. **Sempre que o `firestore.rules` mudar** (por exemplo, quando entrou o Cadastro de itens), repita este passo; senão o banco recusa as partes novas e o app avisa "publique as regras novas".
 6. **Lista de acesso:** em **Firestore Database → Dados → Iniciar coleção**, use o ID de coleção `permitidos`. Crie **um documento por pessoa**, com o **e-mail em letras minúsculas como ID do documento** (ex.: `fulano@empresa.com.br`) e um campo `nome` (string) com o nome da pessoa. Não esqueça de incluir o seu.
 7. **Configurações do projeto** (engrenagem) **→ Seus apps → ícone `</>` (Web)**, apelido "ObraCusto", sem Hosting. Copie os valores do `firebaseConfig` que aparecem e cole em `FIREBASE_CONFIG`, no começo do `nuvem.js`.
 8. Envie para o GitHub (commit e push). Cada pessoa recarrega o app com **Ctrl+F5**.
@@ -78,12 +78,12 @@ Feito com a conta da empresa, no mesmo projeto do Google Cloud que já tem o ace
 
 ### Direto do Google Planilhas (recomendado)
 
-Em **Base de preços**, clique em **Atualizar da planilha do Google** e entre com a **conta da empresa** que tem acesso às planilhas. O app lê as abas BD_Estruturas, Aux e IR_Produção da planilha de custos e a planilha de cotações, direto do Google:
+Em **Base de preços**, clique em **Atualizar da planilha do Google** e entre com a **conta da empresa** que tem acesso à planilha. O app lê as abas BD_Estruturas, Aux e IR_Produção da planilha de custos, direto do Google:
 
 - para ler, o app pede só permissão de **leitura**;
 - a planilha de custos nunca é alterada;
-- o app só grava na aba **Estruturas** da planilha de cotações, quando alguém clica em **Salvar estrutura na planilha de cotações**. Nessa hora o Google pede permissão de **edição** de planilhas;
-- as planilhas continuam privadas.
+- os itens cotados e montados ficam no **Cadastro de itens** do app, não numa planilha. (Sem a nuvem, o app ainda lê a planilha de cotações e grava na aba **Estruturas** dela; aí o Google pede permissão de **edição**);
+- a planilha continua privada.
 
 **Configuração inicial no Google Cloud (uma vez só)**, feita com a conta da empresa:
 
@@ -102,49 +102,48 @@ Se a TI da empresa bloquear apps de terceiros, ela precisa liberar esse projeto.
 1. No Google Planilhas: **Arquivo → Fazer download → Microsoft Excel (.xlsx)**.
 2. No app: **Base de preços → Carregar arquivo .xlsx**.
 
-O arquivo .xlsx traz só a planilha de custos. Os itens cotados e montados continuam os da última vez que o app leu a planilha de cotações pelo Google.
+O arquivo .xlsx traz só a planilha de custos. Os itens cotados e montados continuam os do Cadastro de itens.
 
 Custeios antigos mantêm os preços de quando foram feitos. Ao abrir um deles, uma faixa amarela oferece **Atualizar preços**.
 
 ## Itens cotados
 
-Itens que foram pesquisados, mas nunca comprados, não estão na planilha de custos. Eles ficam numa planilha separada no Google, a **planilha de cotações**. O app lê a **primeira aba** dela, com este cabeçalho. Ele pode estar em qualquer uma das 10 primeiras linhas (por exemplo, com um título acima), e os itens vêm **embaixo** dele; linhas acima do cabeçalho são ignoradas:
+Itens que foram pesquisados, mas nunca comprados, não estão na planilha de custos. Com a nuvem ligada, eles ficam no **Cadastro de itens** do app, guardados no Firebase e iguais para toda a equipe.
+
+- **Cadastrar:** em **Cadastro de itens → + Novo item cotado**, ou direto da busca do custeio: quando o item não aparece, clique em **+ Cadastrar “…” como item cotado novo** (ou tecle **Enter**). Preencha descrição, unidade, valor e data da análise (vem com a data de hoje). Cadastrado pela busca, o item já entra no custeio com a **Qtd** digitada.
+- **Mudar o preço:** **Editar** na linha do item. Os custeios que usam o item mostram a faixa amarela "item(ns) cotado(s) deste custeio mudou de preço no cadastro", com o botão **Atualizar preços**.
+- **Nome repetido:** a mesma descrição (sem diferença de acento, maiúsculas ou espaços) é sempre o mesmo item; o app pergunta antes de trocar os valores.
+- **Na busca do custeio**, eles aparecem com a etiqueta **Cotado** e a data da análise.
+- **IPI:** o valor da cotação entra igual no custo sem e com IPI.
+- **Quando o item for comprado** e entrar na planilha de custos, exclua-o do Cadastro de itens (**✕**), para não aparecer duas vezes na busca. Os custeios que já usam o item continuam com o preço que têm.
+- A lista mostra quem alterou cada item por último.
+
+**Trazer os itens da planilha de cotações (uma vez só):** no fim da tela **Cadastro de itens**, abra **Trazer os itens da planilha de cotações** e clique em **Importar da planilha de cotações**. O app copia os itens cotados e os itens montados (aba Estruturas) que ainda não estão no cadastro; os que já estão ficam como estão. Depois disso a planilha de cotações não é mais usada. A importação lê a primeira aba da planilha, com este cabeçalho numa das 10 primeiras linhas:
 
 | Descricao | Unidade | Valor da ultima analise | Data da última analise |
 |---|---|---|---|
 | PARAFUSO SEXTAVADO MAQ RI | CT | R$ 20,50 | 19/11/2026 |
 
-- **Para cadastrar ou mudar um preço:** edite a planilha de cotações e, no app, clique em **Atualizar da planilha do Google**.
-- **Na busca do custeio**, eles aparecem com a etiqueta **Cotado** e a data da análise.
-- **IPI:** o valor da cotação entra igual no custo sem e com IPI.
-- **Mesma descrição em duas linhas:** vale a de data mais recente.
-- **Quando o item for comprado** e entrar na planilha de custos, apague a linha da planilha de cotações, para não aparecer duas vezes na busca.
-- O link da planilha fica gravado no app (`googleCotacoes` em `GOOGLE_PADRAO`, no `app.js`) e pode ser trocado em **Base de preços → Configuração do acesso ao Google**.
+Sem a nuvem, o app ainda usa a planilha de cotações como antes: os itens são cadastrados nela e lidos em **Atualizar da planilha do Google**.
 
 ## Itens montados
 
 Um item avulso montado com matérias-primas e itens cotados pode ser salvo para ser usado de novo:
 
 1. No custeio, abra o item avulso com **▸**, monte a composição e confira a **descrição** do item. A descrição é o nome com que ele vai ser salvo e encontrado.
-2. Clique em **Salvar estrutura na planilha de cotações** e, na primeira vez, permita a **edição** das planilhas na janela do Google.
-3. O app grava a composição na aba **Estruturas** da planilha de cotações (e cria a aba, se ela não existir), uma linha por peça:
-
-| Item | Código | Descrição | Unidade | Quantidade | Origem | Salvo em |
-|---|---|---|---|---|---|---|
-| SUPORTE ESPECIAL | 123 | CHAPA AÇO | KG | 3 | Matéria-prima | 19/11/2026 |
-| SUPORTE ESPECIAL | | PARAFUSO SEXTAVADO MAQ RI | CT | 4 | Cotado | 19/11/2026 |
+2. Clique em **Salvar como item montado**.
 
 - **Na busca do custeio**, o item aparece com a etiqueta **Montado**. Ao escolher, ele entra como item avulso já com a composição.
-- **Preços:** a aba guarda só as peças e as quantidades. O preço de cada peça vem da planilha de custos ou da de cotações, então o item montado sempre usa os preços mais recentes.
+- **Preços:** o cadastro guarda só as peças e as quantidades. O preço de cada peça vem da planilha de custos ou dos itens cotados, então o item montado sempre usa os preços mais recentes.
 - **Salvar de novo com o mesmo nome** troca a composição antiga pela nova (o app pergunta antes).
-- **Peça que sumiu das planilhas** aparece como "sem preço" no item montado.
-- Dá para corrigir a aba **Estruturas** direto na planilha. Depois clique em **Atualizar da planilha do Google** no app.
+- **Peça que sumiu** da planilha de custos ou do cadastro aparece como "sem preço" no item montado.
+- Em **Cadastro de itens → Itens montados** dá para ver as peças e o custo atual de cada um (clique na linha) e excluir.
 
 ## De onde vêm os números
 
 - **Aba BD_Estruturas**: produto, código da matéria-prima, quantidade e valor da última compra.
 - **Custo do produto**: soma de quantidade × valor (sem IPI). É o mesmo número da coluna "CUSTO" da planilha.
-- **Planilha de cotações**: preço e data da última análise dos itens que ainda não foram comprados.
+- **Cadastro de itens**: preço e data da última análise dos itens que ainda não foram comprados, e a composição dos itens montados.
 - **Só matéria-prima**: a planilha não traz mão de obra nem outros custos. Lance esses valores como item avulso.
 - **Descrição dos produtos**: vem das abas Aux e IR_Produção. Os produtos sem descrição podem receber uma dentro do custeio.
 

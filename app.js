@@ -563,6 +563,253 @@
     }
   }
 
+  // ---------- cadastro de itens cotados e montados (na nuvem, no lugar da planilha de cotações) ----------
+  // Cada item é um documento cujo ID sai do nome: o mesmo nome (sem diferença de acento, maiúscula ou espaços)
+  // é sempre o mesmo item. Os itens entram em base.cotados / base.montados, no mesmo formato que vinha da planilha.
+
+  const cadastro = { cotados: new Map(), montados: new Map(), carregado: false, erro: '' };
+  const montadosAbertos = new Set();
+  let dialogoCotado = null; // { idAntigo, aoSalvar, voltar } enquanto a janela de item cotado está aberta
+
+  const idItem = nome => normal(nome).replace(/\s+/g, ' ').trim().replace(/\//g, '|').slice(0, 500);
+  const quandoFoi = t => (t && typeof t.toDate === 'function' ? t.toDate().toLocaleDateString('pt-BR') : '');
+
+  function explicarCadastro(e) {
+    if (e && e.code === 'permission-denied') {
+      return 'o banco recusou. Confira se as regras novas (arquivo firestore.rules) foram publicadas no console do Firebase, em Firestore Database → Regras';
+    }
+    return window.Nuvem.explicar(e);
+  }
+
+  // Passa os itens do cadastro para a base de preços (busca, custos dos montados, aviso de preço mudado)
+  function aplicarCadastro() {
+    const porNome = (a, b) => String(a.descricao).localeCompare(String(b.descricao), 'pt-BR');
+    base.cotados = Array.from(cadastro.cotados.values()).sort(porNome)
+      .map(c => [c.descricao, c.un || 'UN', Number(c.preco) || 0, c.data || '']);
+    base.montados = Array.from(cadastro.montados.values()).sort(porNome).map(m => ({
+      d: m.descricao,
+      e: (m.pecas || []).map(p => [p.tipo === 'cotado' ? 'cotado' : 'mp', p.cod || '', p.desc || '', p.un || '', Number(p.qtd) || 0]),
+    }));
+    montarIndice();
+    if (!$('#tela-cadastro').hidden) renderCadastro();
+    if (!$('#tela-base').hidden) renderBase();
+    if (atual) renderAvisoPrecos();
+  }
+
+  function ouvirCadastro() {
+    const erro = e => {
+      cadastro.erro = 'Não consegui ler os itens cadastrados: ' + explicarCadastro(e) + '.';
+      if (!$('#tela-cadastro').hidden) renderCadastro();
+    };
+    const parar = [
+      window.Nuvem.ouvirItens('cotados', lista => {
+        cadastro.cotados = new Map(lista.map(x => [x.id, x]));
+        cadastro.carregado = true;
+        cadastro.erro = '';
+        aplicarCadastro();
+      }, erro),
+      window.Nuvem.ouvirItens('montados', lista => {
+        cadastro.montados = new Map(lista.map(x => [x.id, x]));
+        aplicarCadastro();
+      }, erro),
+    ];
+    return () => parar.forEach(p => p());
+  }
+
+  // Janela de item cotado: novo (opcoes.descricao sugere o nome) ou edição (opcoes.item).
+  // opcoes.aoSalvar recebe o item no formato da busca; opcoes.voltar recebe o cursor quando a janela fecha.
+  function abrirDialogoCotado(opcoes) {
+    const c = opcoes.item;
+    const f = $('#formCotado');
+    dialogoCotado = { idAntigo: c ? c.id : null, aoSalvar: opcoes.aoSalvar, voltar: opcoes.voltar };
+    $('#dlgCotadoTitulo').textContent = c ? 'Editar item cotado' : 'Novo item cotado';
+    f.descricao.value = c ? c.descricao : (opcoes.descricao || '');
+    f.un.value = c ? c.un || 'UN' : 'UN';
+    f.preco.value = c ? fmt2.format(Number(c.preco) || 0) : '';
+    f.data.value = c ? c.data || hoje() : hoje();
+    $('#dlgCotadoErro').textContent = '';
+    $('#dlgCotado').showModal();
+    const primeiro = c ? f.preco : opcoes.descricao ? f.un : f.descricao;
+    primeiro.focus();
+    primeiro.select();
+  }
+
+  function salvarDialogoCotado(e) {
+    e.preventDefault();
+    const f = $('#formCotado');
+    const erro = (msg, campo) => { $('#dlgCotadoErro').textContent = msg; campo.focus(); };
+    const descricao = f.descricao.value.replace(/\s+/g, ' ').trim();
+    const un = f.un.value.trim().toUpperCase() || 'UN';
+    const preco = numero(f.preco.value);
+    const data = f.data.value || hoje();
+    if (!descricao) { erro('Escreva a descrição do item.', f.descricao); return; }
+    if (preco == null || preco < 0) { erro('Digite o valor da última análise (ex.: 20,50).', f.preco); return; }
+    const id = idItem(descricao);
+    if (!id) { erro('A descrição precisa ter letras ou números.', f.descricao); return; }
+    const { idAntigo, aoSalvar } = dialogoCotado;
+    const outro = cadastro.cotados.get(id);
+    if (outro && id !== idAntigo
+      && !confirm(`Já existe o item cotado “${outro.descricao}” (${moeda(outro.preco)} / ${outro.un}, análise de ${dataBR(outro.data)}). Trocar pelos valores novos?`)) return;
+    const comprado = !idAntigo && indiceMps.find(m => idItem(m.descricao) === id);
+    if (comprado && !confirm(`“${comprado.descricao}” já está na planilha de custos como matéria-prima (última compra ${moeda(comprado.preco)}). Cadastrar como item cotado mesmo assim?`)) return;
+    window.Nuvem.gravarItem('cotados', id, { descricao, un, preco, data }, idAntigo)
+      .catch(err => avisar('Não consegui salvar o item cotado: ' + explicarCadastro(err), 'erro'));
+    $('#dlgCotado').close();
+    avisar(`Item cotado “${descricao}” salvo. Ele já aparece na busca para toda a equipe.`, 'ok');
+    if (aoSalvar) aoSalvar({ tipo: 'cotado', codigo: '', descricao, un, preco, ipi: 0, data });
+  }
+
+  function excluirCotado(c) {
+    if (!confirm(`Excluir o item cotado “${c.descricao}”? Ele sai da busca para toda a equipe. Os custeios que já usam este item continuam com o preço que têm.`)) return;
+    window.Nuvem.excluirItem('cotados', c.id).catch(e => avisar('Não consegui excluir: ' + explicarCadastro(e), 'erro'));
+  }
+
+  function excluirMontado(m) {
+    if (!confirm(`Excluir o item montado “${m.descricao}”? Ele sai da busca para toda a equipe. Os custeios que já usam este item continuam como estão.`)) return;
+    window.Nuvem.excluirItem('montados', m.id).catch(e => avisar('Não consegui excluir: ' + explicarCadastro(e), 'erro'));
+  }
+
+  function renderCadastro() {
+    $('#avisoCadastro').hidden = !cadastro.erro;
+    $('#avisoCadastro').textContent = cadastro.erro;
+    const quem = x => (x.atualizadoPor ? `${esc(nomeDe(x.atualizadoPor))}<div class="sub">${quandoFoi(x.atualizadoEm)}</div>` : '');
+    const porNome = (a, b) => String(a.descricao).localeCompare(String(b.descricao), 'pt-BR');
+
+    // Itens cotados
+    const q = normal($('#filtroCotados').value).trim();
+    const termos = q ? q.split(/\s+/) : [];
+    const cotados = Array.from(cadastro.cotados.values())
+      .filter(c => termos.every(t => normal(c.descricao).includes(t))).sort(porNome);
+    $('#listaCotados').innerHTML = !cadastro.carregado ? '<div class="vazio">Carregando…</div>'
+      : !cadastro.cotados.size ? '<div class="vazio">Nenhum item cotado cadastrado ainda. Use “+ Novo item cotado” ou traga os itens da planilha de cotações (no fim desta página).</div>'
+        : !cotados.length ? '<div class="vazio">Nenhum item cotado com esse filtro.</div>'
+          : `<div class="tabela-rolagem"><table class="tabela lista">
+        <thead><tr><th>Descrição</th><th>Un</th><th class="num">Valor</th><th>Última análise</th><th>Alterado por</th><th></th></tr></thead>
+        <tbody>${cotados.map(c => `<tr data-cotado="${esc(c.id)}">
+          <td>${esc(c.descricao)}</td>
+          <td>${esc(c.un)}</td>
+          <td class="num">${moeda(c.preco)}</td>
+          <td>${dataBR(c.data)}</td>
+          <td>${quem(c)}</td>
+          <td class="acoes">
+            <button type="button" class="btn pequeno" data-acao="addCadastro" title="Pôr no custeio aberto">+ Custeio</button>
+            <button type="button" class="btn pequeno" data-acao="editarCotado">Editar</button>
+            <button type="button" class="btn-icone perigo" data-acao="excluirCotado" title="Excluir" aria-label="Excluir">✕</button>
+          </td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+      <p class="nota-tabela">${cotados.length} item(ns) cotado(s).</p>`;
+
+    // Itens montados, com o custo calculado pelos preços atuais das peças
+    const montados = Array.from(cadastro.montados.values()).sort(porNome);
+    $('#listaMontados').innerHTML = !cadastro.carregado ? '<div class="vazio">Carregando…</div>'
+      : !montados.length ? '<div class="vazio">Nenhum item montado ainda.</div>'
+        : `<div class="tabela-rolagem"><table class="tabela lista catalogo">
+        <thead><tr><th class="col-exp"></th><th>Item</th><th class="num">Peças</th><th class="num">Custo s/ IPI</th><th class="num">Custo c/ IPI</th><th>Alterado por</th><th></th></tr></thead>
+        <tbody>${montados.map(m => {
+          const ix = indiceMontados.find(x => x.descricao === m.descricao);
+          const aberto = montadosAbertos.has(m.id);
+          return `<tr class="linha-produto" data-montado="${esc(m.id)}">
+            <td class="col-exp">${aberto ? '▾' : '▸'}</td>
+            <td>${esc(m.descricao)}${ix && ix.custo.semPreco ? `<div class="alerta">⚠ ${ix.custo.semPreco} peça(s) sem preço</div>` : ''}</td>
+            <td class="num">${(m.pecas || []).length}</td>
+            <td class="num">${ix ? moeda(ix.custo.sem) : '—'}</td>
+            <td class="num">${ix ? moeda(ix.custo.com) : '—'}</td>
+            <td>${quem(m)}</td>
+            <td class="acoes">
+              <button type="button" class="btn pequeno" data-acao="addCadastro" title="Pôr no custeio aberto">+ Custeio</button>
+              <button type="button" class="btn-icone perigo" data-acao="excluirMontado" title="Excluir" aria-label="Excluir">✕</button>
+            </td>
+          </tr>${aberto && ix ? `<tr class="detalhe"><td colspan="7">${htmlEstrutura({ estrutura: ix.estrutura, qtd: 1 })}</td></tr>` : ''}`;
+        }).join('')}</tbody>
+      </table></div>`;
+  }
+
+  // Traz da planilha de cotações (uma vez) os itens que ainda não estão no cadastro
+  async function importarCotacoes(botao) {
+    const status = $('#statusImportarCotacoes');
+    botao.disabled = true;
+    status.className = 'status-import';
+    try {
+      const lido = await window.PlanilhaGoogle.lerCotacoes({
+        clientId: configGoogle('googleClientId'),
+        planilha: configGoogle('googleCotacoes'),
+        importador: window.ImportarPlanilha,
+        aoAndar: t => { status.textContent = t; },
+      });
+      const envios = [];
+      const vistos = new Set();
+      const r = { cotados: 0, montados: 0, jaTinha: 0 };
+      for (const [descricao, un, preco, data] of lido.cotados || []) {
+        const id = idItem(descricao);
+        if (!id || vistos.has('c' + id)) continue;
+        vistos.add('c' + id);
+        if (cadastro.cotados.has(id)) { r.jaTinha++; continue; }
+        envios.push(window.Nuvem.gravarItem('cotados', id, { descricao, un: un || 'UN', preco: Number(preco) || 0, data: data || '' }));
+        r.cotados++;
+      }
+      for (const m of lido.montados || []) {
+        const id = idItem(m.d);
+        if (!id || vistos.has('m' + id)) continue;
+        vistos.add('m' + id);
+        if (cadastro.montados.has(id)) { r.jaTinha++; continue; }
+        const pecas = m.e.map(([tipo, cod, desc, un, qtd]) => ({ tipo: tipo === 'cotado' ? 'cotado' : 'mp', cod: cod || '', desc: desc || '', un: un || '', qtd: Number(qtd) || 0 }));
+        envios.push(window.Nuvem.gravarItem('montados', id, { descricao: m.d, pecas }));
+        r.montados++;
+      }
+      status.textContent = 'Enviando para a nuvem…';
+      await Promise.all(envios);
+      status.className = 'status-import ok';
+      status.textContent = `Pronto: ${r.cotados} item(ns) cotado(s) e ${r.montados} item(ns) montado(s) trazidos da planilha.`
+        + (r.jaTinha ? ` ${r.jaTinha} já estavam cadastrados e ficaram como estão.` : '')
+        + ' Daqui para a frente, cadastre e altere os itens aqui no app.';
+    } catch (e) {
+      status.className = 'status-import erro';
+      status.textContent = 'Não consegui importar: ' + explicarCadastro(e) + '.';
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  function ligarCadastro() {
+    $('#filtroCotados').addEventListener('input', renderCadastro);
+    $('#btnNovoCotado').addEventListener('click', () => abrirDialogoCotado({}));
+    $('#formCotado').addEventListener('submit', salvarDialogoCotado);
+    $('#dlgCotadoCancelar').addEventListener('click', () => $('#dlgCotado').close());
+    $('#dlgCotado').addEventListener('close', () => {
+      const voltar = dialogoCotado && dialogoCotado.voltar;
+      dialogoCotado = null;
+      if (voltar && document.contains(voltar)) voltar.focus();
+    });
+    $('#listaCotados').addEventListener('click', e => {
+      const b = e.target.closest('[data-acao]');
+      const tr = e.target.closest('tr[data-cotado]');
+      const c = tr && cadastro.cotados.get(tr.dataset.cotado);
+      if (!b || !c) return;
+      if (b.dataset.acao === 'editarCotado') abrirDialogoCotado({ item: c });
+      else if (b.dataset.acao === 'excluirCotado') excluirCotado(c);
+      else if (b.dataset.acao === 'addCadastro') {
+        const r = indiceCotados.find(x => x.descricao === c.descricao);
+        if (r && atual) adicionar(r, 1, true);
+      }
+    });
+    $('#listaMontados').addEventListener('click', e => {
+      const tr = e.target.closest('tr[data-montado]');
+      const m = tr && cadastro.montados.get(tr.dataset.montado);
+      if (!m) return;
+      const b = e.target.closest('[data-acao]');
+      if (b && b.dataset.acao === 'excluirMontado') { excluirMontado(m); return; }
+      if (b && b.dataset.acao === 'addCadastro') {
+        const r = indiceMontados.find(x => x.descricao === m.descricao);
+        if (r && atual) adicionar(r, 1, true);
+        return;
+      }
+      if (montadosAbertos.has(m.id)) montadosAbertos.delete(m.id); else montadosAbertos.add(m.id);
+      renderCadastro();
+    });
+    $('#btnImportarCotacoes').addEventListener('click', e => importarCotacoes(e.currentTarget));
+  }
+
   async function iniciarNuvem() {
     if (location.protocol === 'file:') {
       mostrarPortao('Os custeios da equipe ficam na nuvem. Para entrar, feche esta aba e abra o app pelo atalho “ObraCusto” (ou “Abrir ObraCusto.bat”).');
@@ -577,10 +824,14 @@
     }
     let pararCusteios = null;
     let pararPresenca = null;
+    let pararCadastro = null;
     window.Nuvem.aoMudarUsuario(u => {
       if (pararCusteios) pararCusteios();
       if (pararPresenca) pararPresenca();
-      pararCusteios = pararPresenca = null;
+      if (pararCadastro) pararCadastro();
+      pararCusteios = pararPresenca = pararCadastro = null;
+      cadastro.carregado = false;
+      cadastro.erro = '';
       usuario = u;
       carregou = false;
       orcs = [];
@@ -602,6 +853,7 @@
           mostrarPortao('Não consegui carregar os custeios: ' + window.Nuvem.explicar(e), { trocar: true });
         }
       });
+      pararCadastro = ouvirCadastro();
       pararPresenca = window.Nuvem.ouvirPresenca(lista => {
         presencas = lista;
         renderEquipe();
@@ -780,14 +1032,26 @@
     if (campo) campo.focus();
   }
 
-  // Grava a composição de um item avulso na aba Estruturas da planilha de cotações, com o nome da descrição.
-  // Depois disso ele aparece na busca como "Montado", sem precisar ler a planilha de novo.
+  // Grava a composição de um item avulso como item montado, com o nome da descrição: no cadastro da nuvem
+  // ou, sem a nuvem, na aba Estruturas da planilha de cotações. Depois ele aparece na busca como "Montado".
   async function salvarEstrutura(it, botao) {
     const nome = String(it.descricao || '').replace(/\s+/g, ' ').trim();
     if (!nome) {
       avisar('Escreva a descrição do item antes de salvar: é com esse nome que ele vai aparecer na busca.', 'erro');
       const campo = $(`#vistaItens tr[data-id="${it.id}"] [data-edita="descricao"]`);
       if (campo) campo.focus();
+      return;
+    }
+    if (nuvem) {
+      const id = idItem(nome);
+      const existe = cadastro.montados.get(id);
+      if (existe && !confirm(`Já existe um item montado chamado “${existe.descricao}” (${(existe.pecas || []).length} peça(s)). Trocar pela composição deste item?`)) return;
+      const pecas = it.estrutura.map(r => ({ tipo: r[7] === 'cotado' ? 'cotado' : 'mp', cod: r[0] || '', desc: r[1], un: r[2], qtd: r[3] }));
+      window.Nuvem.gravarItem('montados', id, { descricao: nome, pecas })
+        .catch(e => avisar('Não consegui salvar o item montado: ' + explicarCadastro(e), 'erro'));
+      it.montado = nome;
+      salvar();
+      avisar(`Item montado “${nome}” salvo. Ele já aparece na busca como “Montado” para toda a equipe.`, 'ok');
       return;
     }
     if (location.protocol === 'file:') {
@@ -895,16 +1159,33 @@
     $('#tituloOrc').textContent = (atual.numero == null ? 'Custeio novo' : `Custeio nº ${numOrc(atual.numero)}`) + (atual.cliente ? ` · ${atual.cliente}` : '');
   }
 
+  // Itens cotados do custeio (soltos ou dentro de composições) cujo preço ou unidade mudou no cadastro
+  function cotadosMudaram(o) {
+    const difere = (desc, preco, un) => {
+      const c = indiceCotados.find(x => x.descricao === desc);
+      return !!c && (c.preco !== preco || c.un !== un);
+    };
+    let n = 0;
+    for (const it of o.itens) {
+      if (it.tipo === 'cotado' && difere(it.descBase || it.descricao, it.preco, it.un)) n++;
+      else if (temComposicao(it)) n += it.estrutura.filter(r => r[7] === 'cotado' && difere(r[1], r[4], r[2])).length;
+    }
+    return n;
+  }
+
   function renderAvisoPrecos() {
     const el = $('#avisoPrecos');
     const temCatalogo = atual.itens.some(it => it.tipo !== 'avulso' || temComposicao(it));
-    if (!temCatalogo || !atual.precosDe || atual.precosDe === base.importadoEm) {
+    const planilhaMudou = temCatalogo && !!atual.precosDe && atual.precosDe !== base.importadoEm;
+    const nCotados = nuvem ? cotadosMudaram(atual) : 0;
+    if (!planilhaMudou && !nCotados) {
       el.hidden = true;
       return;
     }
+    const textoCotados = nCotados ? `${nCotados} item(ns) cotado(s) deste custeio ${nCotados > 1 ? 'mudaram' : 'mudou'} de preço no cadastro.` : '';
     el.hidden = false;
-    el.innerHTML = `<span>Este custeio usa os preços da planilha carregada em <strong>${dataBR(atual.precosDe)}</strong>.
-      A planilha atual foi carregada em <strong>${dataBR(base.importadoEm)}</strong>.</span>
+    el.innerHTML = `<span>${planilhaMudou ? `Este custeio usa os preços da planilha carregada em <strong>${dataBR(atual.precosDe)}</strong>.
+      A planilha atual foi carregada em <strong>${dataBR(base.importadoEm)}</strong>. ` : ''}${textoCotados}</span>
       <button type="button" class="btn pequeno" data-acao="atualizarPrecos">Atualizar preços</button>`;
   }
 
@@ -991,8 +1272,11 @@
       <label class="qtd-nova">Qtd / unid. <input class="campo-qtd-comp" value="1" inputmode="decimal"></label>
     </div>
     ${estr.length ? `<div class="composicao-acoes">
-      <button type="button" class="btn pequeno" data-acao="salvarEstrutura"
-        title="Grava esta composição na aba Estruturas da planilha de cotações, com o nome da descrição do item. Depois ela aparece na busca como “Montado”.">Salvar estrutura na planilha de cotações</button>
+      ${nuvem
+        ? `<button type="button" class="btn pequeno" data-acao="salvarEstrutura"
+            title="Guarda esta composição no Cadastro de itens, com o nome da descrição do item. Depois ela aparece na busca como “Montado” para toda a equipe.">Salvar como item montado</button>`
+        : `<button type="button" class="btn pequeno" data-acao="salvarEstrutura"
+            title="Grava esta composição na aba Estruturas da planilha de cotações, com o nome da descrição do item. Depois ela aparece na busca como “Montado”.">Salvar estrutura na planilha de cotações</button>`}
     </div>` : ''}`;
   }
 
@@ -1370,11 +1654,34 @@
 
     const fechar = () => { caixa.hidden = true; };
 
+    // Na nuvem, o item que não existe pode ser cadastrado ali mesmo como item cotado
+    const podeCadastrar = () => nuvem && !!usuario && (!opcoes.tipos || opcoes.tipos.includes('cotado'));
+    const opcaoCadastrar = sel => (podeCadastrar()
+      ? `<div class="res res-cadastrar ${sel ? 'sel' : ''}" data-cadastrar>+ Cadastrar “${esc(busca.value.replace(/\s+/g, ' ').trim())}” como item cotado novo</div>`
+      : '');
+
+    function cadastrar() {
+      const texto = busca.value.replace(/\s+/g, ' ').trim();
+      if (!texto || !podeCadastrar()) return;
+      const q = numero(qtdNova.value);
+      fechar();
+      abrirDialogoCotado({
+        descricao: texto,
+        voltar: busca,
+        aoSalvar: r => {
+          busca.value = '';
+          qtdNova.value = '1';
+          resultados = [];
+          opcoes.escolher(r, q && q > 0 ? q : 1);
+        },
+      });
+    }
+
     function render() {
       if (!busca.value.trim()) { fechar(); return; }
       caixa.hidden = false;
       if (!resultados.length) {
-        caixa.innerHTML = `<div class="res-vazio">Nada encontrado para “${esc(busca.value)}”.</div>`;
+        caixa.innerHTML = `<div class="res-vazio">Nada encontrado para “${esc(busca.value)}”.</div>` + opcaoCadastrar(true);
         return;
       }
       const vis = resultados.slice(0, LIMITE);
@@ -1391,7 +1698,8 @@
           <div class="custo">${custo}</div>
         </div>`;
       }).join('') + (resultados.length > LIMITE
-        ? `<div class="res-mais">Mostrando ${LIMITE} de ${resultados.length}. Digite mais para refinar.</div>` : '');
+        ? `<div class="res-mais">Mostrando ${LIMITE} de ${resultados.length}. Digite mais para refinar.</div>` : '')
+        + opcaoCadastrar(false);
       const s = caixa.querySelector('.res.sel');
       if (s) s.scrollIntoView({ block: 'nearest' });
     }
@@ -1418,13 +1726,16 @@
       const max = Math.min(resultados.length, LIMITE) - 1;
       if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, max); render(); e.preventDefault(); }
       else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); render(); e.preventDefault(); }
-      else if (e.key === 'Enter') { escolher(sel); e.preventDefault(); }
-      else if (e.key === 'Escape') fechar();
+      else if (e.key === 'Enter') {
+        if (resultados.length) escolher(sel); else cadastrar();
+        e.preventDefault();
+      } else if (e.key === 'Escape') fechar();
     });
     qtdNova.addEventListener('keydown', e => {
       if (e.key === 'Enter' && resultados.length) { escolher(sel); e.preventDefault(); }
     });
     caixa.addEventListener('mousedown', e => {
+      if (e.target.closest('[data-cadastrar]')) { e.preventDefault(); cadastrar(); return; }
       const el = e.target.closest('[data-i]');
       if (!el) return;
       e.preventDefault();
@@ -1712,8 +2023,8 @@
       <dt>Carregada em</dt><dd>${dataBR(base.importadoEm)}${hora ? ' às ' + hora : ''}${baseCarregadaNoApp ? '' : ' (base que veio com o app)'}</dd>
       <dt>Produtos</dt><dd>${produtos.toLocaleString('pt-BR')}</dd>
       <dt>Matérias-primas</dt><dd>${indiceMps.length.toLocaleString('pt-BR')}</dd>
-      <dt>Itens cotados</dt><dd>${indiceCotados.length.toLocaleString('pt-BR')} (da planilha de cotações)</dd>
-      <dt>Itens montados</dt><dd>${indiceMontados.length.toLocaleString('pt-BR')} (aba Estruturas da planilha de cotações)</dd>
+      <dt>Itens cotados</dt><dd>${indiceCotados.length.toLocaleString('pt-BR')} ${nuvem ? '(Cadastro de itens, no app)' : '(da planilha de cotações)'}</dd>
+      <dt>Itens montados</dt><dd>${indiceMontados.length.toLocaleString('pt-BR')} ${nuvem ? '(Cadastro de itens, no app)' : '(aba Estruturas da planilha de cotações)'}</dd>
       <dt>Sem descrição</dt><dd>${semDesc} produto(s) não têm descrição nas abas Aux / IR_Produção</dd>
       <dt>Sem preço</dt><dd>${comSemPreco} produto(s) usam alguma matéria-prima sem preço de compra</dd>
     </dl>`;
@@ -1838,13 +2149,19 @@
       };
       const nova = await window.PlanilhaGoogle.ler({ ...opcoes, planilha: configGoogle('googlePlanilha') });
       let erroCotacoes = '';
-      try {
-        Object.assign(nova, await window.PlanilhaGoogle.lerCotacoes({ ...opcoes, planilha: configGoogle('googleCotacoes') }));
-      } catch (e) {
-        // A planilha de custos vale mesmo sem a de cotações; ficam os itens cotados e montados que já estavam carregados
+      if (nuvem) {
+        // Na nuvem, os itens cotados e montados vêm do Cadastro de itens do app, não da planilha de cotações
         nova.cotados = base.cotados || [];
         nova.montados = base.montados || [];
-        erroCotacoes = e.message;
+      } else {
+        try {
+          Object.assign(nova, await window.PlanilhaGoogle.lerCotacoes({ ...opcoes, planilha: configGoogle('googleCotacoes') }));
+        } catch (e) {
+          // A planilha de custos vale mesmo sem a de cotações; ficam os itens cotados e montados que já estavam carregados
+          nova.cotados = base.cotados || [];
+          nova.montados = base.montados || [];
+          erroCotacoes = e.message;
+        }
       }
       aplicarBaseNova(nova, status);
       if (erroCotacoes) {
@@ -1922,6 +2239,7 @@
     $$('.abas [data-tela]').forEach(b => b.classList.toggle('ativa', b.dataset.tela === nome));
     if (nome === 'lista') renderLista();
     if (nome === 'base') renderBase();
+    if (nome === 'cadastro') renderCadastro();
     if (nome === 'editor') renderEditor();
     window.scrollTo(0, 0);
   }
@@ -1960,6 +2278,8 @@
 
     if (nuvem) {
       // Os custeios chegam depois do login (receberCusteios abre o primeiro)
+      ligarCadastro();
+      $('[data-tela="cadastro"]').hidden = false;
       $('[data-tela="lista"]').textContent = 'Custeios';
       $('#tituloLista').textContent = 'Custeios da equipe';
       $('#ajudaBackup').textContent = 'Os custeios ficam na nuvem e aparecem para toda a equipe. A cópia (.json) é uma segurança a mais: '

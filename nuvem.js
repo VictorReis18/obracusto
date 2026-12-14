@@ -13,6 +13,8 @@
  *   custeios/{id}        { dados: custeio em JSON, numero, cliente, obra, rev, atualizadoPor: {email, nome}, salvoEm }
  *   contadores/custeios  { proximo }  — numeração única entre todos
  *   presenca/{uid}       { email, nome, custeio, em }  — quem está com qual custeio aberto
+ *   cotados/{id}         { descricao, un, preco, data 'AAAA-MM-DD', atualizadoPor, atualizadoEm }  — itens ainda não comprados
+ *   montados/{id}        { descricao, pecas: [{ tipo 'mp' | 'cotado', cod, desc, un, qtd }], atualizadoPor, atualizadoEm }
  *   permitidos/{email}   — lista de acesso, mantida pelo console do Firebase
  */
 (function () {
@@ -141,6 +143,29 @@
     });
   }
 
+  // ---------- cadastros (coleções "cotados" e "montados") ----------
+  // O ID de cada documento vem do nome do item (o app calcula), então o mesmo nome nunca aparece duas vezes.
+
+  // cb recebe a lista inteira a cada mudança: [{ id, ...campos }]
+  function ouvirItens(colecao, cb, aoErro) {
+    return fb.onSnapshot(fb.collection(db, colecao), snap => {
+      cb(snap.docs.map(d => Object.assign({ id: d.id }, d.data({ serverTimestamps: 'estimate' }))));
+    }, aoErro || (() => {}));
+  }
+
+  // Grava um item; idAntigo diferente = o nome mudou, então apaga o documento antigo na mesma operação
+  function gravarItem(colecao, id, dados, idAntigo) {
+    const lote = fb.writeBatch(db);
+    if (idAntigo && idAntigo !== id) lote.delete(fb.doc(db, colecao, idAntigo));
+    lote.set(fb.doc(db, colecao, id), Object.assign({}, dados, {
+      atualizadoPor: { email: usuario.email, nome: usuario.nome },
+      atualizadoEm: fb.serverTimestamp(),
+    }));
+    return lote.commit();
+  }
+
+  const excluirItem = (colecao, id) => fb.deleteDoc(fb.doc(db, colecao, id));
+
   function marcarPresenca(custeio) {
     if (!usuario) return Promise.resolve();
     return fb.setDoc(fb.doc(db, 'presenca', usuario.uid), {
@@ -188,6 +213,9 @@
     excluirCusteio,
     reservarNumero,
     ajustarContador,
+    ouvirItens,
+    gravarItem,
+    excluirItem,
     marcarPresenca,
     ouvirPresenca,
     explicar,

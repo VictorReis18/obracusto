@@ -17,6 +17,7 @@
     <nav class="abas" aria-label="Telas">
       <button type="button" data-tela="editor" class="ativa">Custeio</button>
       <button type="button" data-tela="lista">Meus custeios</button>
+      <button type="button" data-tela="cadastro" hidden>Cadastro de itens</button>
       <button type="button" data-tela="base">Base de preços</button>
     </nav>
     <button type="button" id="btnNovo" class="btn primario">+ Novo custeio</button>
@@ -158,6 +159,42 @@
       </div>
     </section>
 
+    <!-- ============ CADASTRO DE ITENS (só com a nuvem) ============ -->
+    <section id="tela-cadastro" class="tela" hidden>
+      <div id="avisoCadastro" class="faixa-aviso" role="alert" hidden></div>
+      <div class="cartao">
+        <div class="cartao-topo">
+          <h1>Itens cotados</h1>
+          <div class="filtros">
+            <input id="filtroCotados" type="search" placeholder="Filtrar por descrição" aria-label="Filtrar itens cotados">
+            <button type="button" class="btn primario" id="btnNovoCotado">+ Novo item cotado</button>
+          </div>
+        </div>
+        <p class="ajuda">Itens pesquisados que ainda não foram comprados, e por isso não estão na planilha de custos. Eles aparecem
+          na busca do custeio com a etiqueta <strong>Cotado</strong>, para toda a equipe. Quando o item for comprado e entrar na
+          planilha de custos, exclua-o daqui para não aparecer duas vezes na busca.</p>
+        <div id="listaCotados"></div>
+      </div>
+
+      <div class="cartao">
+        <h2>Itens montados</h2>
+        <p class="ajuda">Itens avulsos montados com matérias-primas e itens cotados; o custo usa sempre os preços atuais das peças.
+          Para criar ou mudar um: no custeio, abra o item avulso com <strong>▸</strong>, monte a composição e clique em
+          <strong>Salvar como item montado</strong>. Clique numa linha para ver as peças.</p>
+        <div id="listaMontados"></div>
+      </div>
+
+      <div class="cartao">
+        <details class="config-google">
+          <summary>Trazer os itens da planilha de cotações (uma vez só)</summary>
+          <p class="ajuda">Copia para cá os itens cotados e os itens montados (aba Estruturas) que estavam na planilha de cotações.
+            Itens que já estão cadastrados aqui ficam como estão. Depois disso a planilha de cotações não é mais usada.</p>
+          <button type="button" class="btn" id="btnImportarCotacoes">Importar da planilha de cotações</button>
+          <div id="statusImportarCotacoes" class="status-import" role="status"></div>
+        </details>
+      </div>
+    </section>
+
     <!-- ============ BASE ============ -->
     <section id="tela-base" class="tela" hidden>
       <div class="layout-base">
@@ -233,6 +270,30 @@
       </div>
     </section>
   </main>
+
+  <!-- Janela de item cotado (novo ou edição) -->
+  <dialog id="dlgCotado" class="dialogo" aria-labelledby="dlgCotadoTitulo">
+    <form id="formCotado" novalidate>
+      <h2 id="dlgCotadoTitulo">Novo item cotado</h2>
+      <p class="ajuda">Item pesquisado que ainda não foi comprado. Ele fica na busca de todos os custeios, para toda a equipe.</p>
+      <div class="grade-campos">
+        <label class="inteiro">Descrição <input name="descricao" autocomplete="off"></label>
+        <label>Unidade <input name="un" autocomplete="off" list="unidadesComuns"></label>
+        <label>Valor (R$) <input name="preco" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
+        <label>Data da análise <input name="data" type="date"></label>
+      </div>
+      <datalist id="unidadesComuns">
+        <option value="UN"></option><option value="PC"></option><option value="KG"></option><option value="M"></option>
+        <option value="M2"></option><option value="M3"></option><option value="L"></option><option value="CX"></option>
+        <option value="CT"></option><option value="JG"></option><option value="PAR"></option><option value="RL"></option>
+      </datalist>
+      <div id="dlgCotadoErro" class="status-import erro" role="alert"></div>
+      <div class="linha-botoes dialogo-botoes">
+        <button type="button" class="btn" id="dlgCotadoCancelar">Cancelar</button>
+        <button type="submit" class="btn primario">Salvar</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="avisos" class="avisos" aria-live="polite"></div>
   <div id="impressao"></div>
