@@ -1238,7 +1238,9 @@
     const linhas = estr.map((r, i) => {
       const n = numerosComposicao(r, it.qtd);
       return `<tr class="${r[4] ? '' : 'sem-preco'}" data-comp="${i}">
-        <td class="codigo">${esc(r[0] || '—')}${r[7] === 'cotado' ? ' <span class="tag tag-cotado">Cotado</span>' : ''}</td>
+        <td class="codigo">${r[7] === 'cotado'
+          ? `${r[0] ? esc(r[0]) + ' ' : ''}<span class="tag tag-cotado">Cotado</span>`
+          : esc(r[0] || '—')}</td>
         <td>${esc(r[1])}</td>
         <td>${esc(r[2])}</td>
         <td class="num"><input class="campo-tabela num" data-edita-comp="qtd" value="${qtdFmt(r[3])}" inputmode="decimal" aria-label="Quantidade por unidade"></td>
@@ -1318,14 +1320,15 @@
     return { it, i: tr ? Number(tr.dataset.comp) : -1 };
   }
 
-  const ROTULO_TIPO = { produto: '', mp: 'Matéria-prima', cotado: 'Cotado', montado: 'Montado', avulso: 'Avulso' };
+  const ROTULO_TIPO = { produto: 'Produto', mp: 'Matéria-prima', cotado: 'Cotado', montado: 'Montado', avulso: 'Avulso' };
 
-  // i = posição do item na lista; itens alternam de cor (cor-a / cor-b) e o detalhe acompanha a cor do item
+  // i = posição do item na lista. Cada item leva um número, a etiqueta do tipo e uma faixa colorida
+  // à esquerda (tipo-*); o detalhe aberto (▸) repete a faixa e o número, para não se misturar com o item de baixo.
   function htmlLinhaItem(l, i) {
     const it = l.it;
     const aberto = expandidos.has(it.id);
     const composto = temComposicao(it);
-    const cor = i % 2 ? 'cor-b' : 'cor-a';
+    const n = i + 1;
     const sub = [];
     if (it.grupo) sub.push(esc(it.grupo));
     if (it.tipo === 'mp') sub.push(`${esc(it.un)} · última compra ${dataBR(it.data)}`);
@@ -1338,13 +1341,15 @@
       ? `<input class="campo-tabela num" data-edita="preco" value="${fmt2.format(it.preco || 0)}" inputmode="decimal" aria-label="Custo unitário">`
       : `<span data-calc="custoUnit">${moeda(l.custoUnit)}</span>`;
 
-    let h = `<tr data-id="${it.id}" class="${cor} ${aberto ? 'aberto' : ''} ${it.precoManual != null ? 'preco-manual' : ''}">
-      <td class="col-exp">${it.tipo === 'produto' || it.tipo === 'avulso'
+    let h = `<tr data-id="${it.id}" class="tipo-${it.tipo} ${aberto ? 'aberto' : ''} ${it.precoManual != null ? 'preco-manual' : ''}">
+      <td class="col-exp"><div class="col-exp-dentro">
+        <span class="n-item" title="Item ${n}">${n}</span>
+        ${it.tipo === 'produto' || it.tipo === 'avulso'
         ? `<button type="button" class="btn-icone" data-acao="expandir" aria-expanded="${aberto}"
             title="${it.tipo === 'avulso' ? 'Ver e montar a composição' : 'Ver matérias-primas'}">${aberto ? '▾' : '▸'}</button>`
-        : ''}</td>
-      <td><span class="codigo">${esc(it.codigo || '—')}</span>
-        ${ROTULO_TIPO[it.tipo] ? `<br><span class="tag tag-${it.tipo}">${ROTULO_TIPO[it.tipo]}</span>` : ''}</td>
+        : ''}</div></td>
+      <td class="col-cod"><span class="tag tag-${it.tipo}">${ROTULO_TIPO[it.tipo] || it.tipo}</span>
+        ${it.codigo ? `<span class="codigo">${esc(it.codigo)}</span>` : ''}</td>
       <td class="desc">
         <textarea class="campo-tabela campo-desc" data-edita="descricao" rows="2" aria-label="Descrição"
           placeholder="${it.tipo === 'avulso' ? 'Descreva o item (ex.: frete, instalação)' : 'Sem descrição na planilha — digite uma'}">${esc(it.descricao)}</textarea>
@@ -1355,7 +1360,7 @@
       </span></td>
       <td class="num">${custoUnit}</td>
       <td class="num" data-calc="custoTotal">${moeda(l.custoTotal)}</td>
-      <td class="num"><span class="campo-preco">
+      <td class="num ini-preco"><span class="campo-preco">
         <input class="campo-tabela num" data-edita="precoManual" value="${fmt2.format(l.precoUnit)}" inputmode="decimal"
           aria-label="Preço sugerido unitário" title="Calculado como custo × markup. Digite um valor para testar um preço e ver a margem.">
         <button type="button" class="btn-icone" data-acao="precoAuto" title="Voltar ao preço calculado (custo × markup)">↺</button>
@@ -1363,7 +1368,14 @@
       <td class="num" data-calc="precoTotal">${moeda(l.precoTotal)}</td>
       <td><button type="button" class="btn-icone perigo" data-acao="remover" title="Remover item" aria-label="Remover item">✕</button></td>
     </tr>`;
-    if (aberto) h += `<tr class="detalhe ${cor}" data-detalhe="${it.id}"><td colspan="9" class="detalhe-conteudo">${htmlDetalhe(it)}</td></tr>`;
+    if (aberto) {
+      const titulo = it.tipo === 'avulso'
+        ? `Composição do item ${n}<span class="detalhe-nota">peças por unidade; o total já considera a quantidade do item</span>`
+        : `Matérias-primas do item ${n}${it.codigo ? ` · <span class="codigo">${esc(it.codigo)}</span>` : ''}<span class="detalhe-nota">quantidade por unidade e total para a quantidade do item</span>`;
+      h += `<tr class="detalhe tipo-${it.tipo}" data-detalhe="${it.id}"><td colspan="9">
+        <div class="detalhe-caixa"><div class="detalhe-titulo">${titulo}</div>
+        <div class="detalhe-conteudo">${htmlDetalhe(it)}</div></div></td></tr>`;
+    }
     return h;
   }
 
@@ -1383,13 +1395,17 @@
     }
     const { linhas, t } = calcular(atual);
     $('#vistaItens').innerHTML = `<div class="tabela-rolagem"><table class="tabela itens">
-      <thead><tr>
-        <th class="col-exp"></th><th>Código</th><th class="editavel">Descrição</th><th class="num editavel">Qtd</th>
-        <th class="num">Custo unit.</th><th class="num">Custo total</th><th class="num editavel">Preço sug. unit.</th><th class="num">Preço sug. total</th><th></th>
-      </tr></thead>
+      <thead>
+        <tr class="grupos">
+          <th class="col-exp" rowspan="2">Nº</th><th rowspan="2">Tipo / código</th><th class="editavel" rowspan="2">Descrição</th>
+          <th class="num editavel" rowspan="2">Qtd</th>
+          <th class="grupo" colspan="2">Custo</th><th class="grupo ini-preco" colspan="2">Preço sugerido</th><th rowspan="2"></th>
+        </tr>
+        <tr><th class="num">Unit.</th><th class="num">Total</th><th class="num editavel ini-preco">Unit.</th><th class="num">Total</th></tr>
+      </thead>
       <tbody>${linhas.map(htmlLinhaItem).join('')}</tbody>
       <tfoot><tr><td></td><td colspan="4">${linhas.length} item(ns)</td>
-        <td class="num" data-calc="tCusto">${moeda(t.custo)}</td><td></td>
+        <td class="num" data-calc="tCusto">${moeda(t.custo)}</td><td class="ini-preco"></td>
         <td class="num" data-calc="tPreco">${moeda(t.preco)}</td><td></td></tr></tfoot>
     </table></div>`;
     for (const l of linhas) if (l.it.tipo === 'avulso' && expandidos.has(l.it.id)) ligarComposicao(l.it);

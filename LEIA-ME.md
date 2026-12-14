@@ -22,9 +22,10 @@ Dê dois cliques no atalho **ObraCusto** (o que tem o ícone do app) ou em **Abr
 1. Preencha cliente, obra e contato, para saber depois a que orçamento o custeio se refere.
 2. Na busca, digite o código (ex.: `F900FDGF`) ou parte da descrição (ex.: `calefator mendoza`), ajuste a **Qtd** e tecle **Enter**.
 3. Clique em **▸** para ver as matérias-primas de cada produto: quantidade por unidade, quantidade total, valor da última compra e IPI.
+   - **Como ler a tabela:** cada item tem um número (1, 2, 3…), a etiqueta do tipo e uma faixa colorida à esquerda: cinza = produto, verde = matéria-prima, verde-água = cotado, roxo = avulso. O que abre no **▸** aparece num quadro logo abaixo, com a mesma faixa e o título "… do item N", para não confundir com o item seguinte.
 4. A aba **Matéria-prima total** soma as matérias-primas de todos os produtos.
 5. O **Resumo do custeio** mostra o custo s/ IPI, o IPI e o custo c/ IPI. Em "Custo considerado", escolha qual deles vale como **custo total**.
-6. **Referência para o orçamento**: com um markup, o app sugere um preço e mostra a margem. Para testar outro preço, digite o valor direto na coluna "Preço sug. unit.".
+6. **Referência para o orçamento**: com um markup, o app sugere um preço e mostra a margem. Para testar outro preço, digite o valor direto na coluna **Preço sugerido → Unit.**
 7. **Itens que nunca foram comprados** (e por isso não estão na planilha de custos): se a busca não achar, clique em **+ Cadastrar “…” como item cotado novo** no fim da lista (ou tecle **Enter**), preencha unidade e valor, e o item já entra no custeio. Eles também podem ser cadastrados em **Cadastro de itens** e aparecem na busca com a etiqueta **Cotado** (veja [Itens cotados](#itens-cotados)).
 8. **+ Item avulso** serve para custos fora das planilhas: frete, instalação, mão de obra etc. Ele pode ser usado de dois jeitos:
    - **Custo direto:** digite o custo unitário na linha do item.

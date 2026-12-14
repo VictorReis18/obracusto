@@ -306,6 +306,8 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
 .tabela tbody tr:last-child td { border-bottom: 0; }
 .tabela tfoot td { font-weight: 600; background: #f8f9fb; border-top: 1px solid var(--borda); }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Título de coluna de número alinhado à direita, em cima dos números */
+.tabela th.num, .estrutura th.num { text-align: right; }
 .tabela .col-exp { width: 34px; padding-right: 0; }
 .tabela tr.aberto > td { background: var(--detalhe); }
 /* Coluna em que dá para digitar */
@@ -313,15 +315,44 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
 .tabela tr.destaque > td { animation: piscar 1.2s ease-out; }
 @keyframes piscar { from { background: #fff4c2; } to { background: transparent; } }
 
-/* Itens do custeio com cores alternadas; o detalhe (▸) fica com a cor do seu item */
-.itens tbody tr.cor-a > td { background: #fff; }
-.itens tbody tr.cor-b > td { background: var(--listra); }
-.itens tbody tr[data-id] > td { border-top: 1px solid var(--borda-forte); }
-.itens tbody tr.detalhe > td { border-top: 0; }
-.itens td.desc { min-width: 200px; width: 100%; }
+/* Itens do custeio. Cada item tem número, etiqueta do tipo e uma faixa colorida à esquerda
+   (cinza-azulado = produto, verde = matéria-prima, verde-água = cotado, roxo = avulso). Entre um item
+   e outro há uma linha forte; o detalhe aberto (▸) continua a faixa do seu item e fica num quadro. */
+.itens { --cor-tipo: #7a8699; }
+.itens tr.tipo-mp { --cor-tipo: #6f9a45; }
+.itens tr.tipo-cotado { --cor-tipo: #2f948a; }
+.itens tr.tipo-avulso, .itens tr.tipo-montado { --cor-tipo: #8a5cb5; }
+/* "> tbody > tr": só as linhas da tabela principal, não as das tabelas de dentro do detalhe */
+.itens > tbody > tr > td { background: #fff; }
+.itens > tbody > tr[data-id] > td { border-top: 2px solid var(--borda-forte); }
+.itens > tbody > tr[data-id]:first-child > td { border-top: 0; }
+.itens > tbody > tr > td:first-child { box-shadow: inset 4px 0 0 var(--cor-tipo); }
+.itens > tbody > tr.aberto > td { background: var(--detalhe); border-bottom: 0; }
+.itens > tbody > tr.detalhe > td { background: var(--detalhe); border-top: 0; }
+.itens td.desc { min-width: 180px; width: 100%; }
 .itens th { white-space: normal; line-height: 1.25; }
-.itens td, .itens th { padding-left: 8px; padding-right: 8px; }
-.itens [data-edita="precoManual"].campo-tabela.num { width: 88px; }
+.itens td, .itens th { padding-left: 6px; padding-right: 6px; }
+/* Cabeçalho em dois níveis: Custo (unit. / total) | Preço sugerido (unit. / total) */
+.itens thead tr.grupos th { border-bottom: 0; padding-bottom: 2px; }
+.itens thead th.grupo { text-align: center; color: var(--texto); }
+.itens thead tr:last-child th { padding-top: 2px; }
+.itens thead th.col-exp { text-align: center; }
+.itens .ini-preco { border-left: 1px solid var(--borda-forte); }
+.itens .col-exp { width: 52px; padding-left: 9px; }
+.col-exp-dentro { display: flex; align-items: center; gap: 2px; }
+.n-item {
+  min-width: 18px;
+  text-align: center;
+  font-weight: 700;
+  font-size: .85rem;
+  color: var(--suave);
+  font-variant-numeric: tabular-nums;
+}
+.itens td.col-cod .tag { display: table; margin-bottom: 3px; }
+.tag-produto { background: #e9edf3; color: #3d4a5e; }
+.itens [data-edita="precoManual"].campo-tabela.num { width: 84px; }
+.itens [data-edita="preco"].campo-tabela.num { width: 84px; }
+.itens [data-edita="qtd"].campo-tabela.num { width: 64px; }
 .campo-desc { display: block; resize: none; overflow: hidden; line-height: 1.35; field-sizing: content; min-height: 0; }
 .itens .sub { font-size: .78rem; color: var(--apagado); margin-top: 2px; padding-left: 7px; }
 /* Campo editável dentro das tabelas: sempre com caixa branca e borda, para não se confundir com
@@ -352,9 +383,37 @@ tr.preco-manual [data-edita="precoManual"] { background: var(--alerta-claro); bo
 .btn-icone[data-acao="expandir"]:hover { background: var(--acento); color: #fff; }
 
 tr.detalhe > td { padding: 0 10px 12px 44px; background: var(--detalhe); }
+/* Detalhe do item do custeio: quadro branco recuado, com título "… do item N", preso ao item de cima */
+.itens tr.detalhe > td { padding: 0 10px 14px 30px; }
+.detalhe-caixa {
+  background: #fff;
+  border: 1px solid var(--borda-forte);
+  border-left: 3px solid var(--cor-tipo);
+  border-radius: 0 8px 8px 8px;
+  padding: 8px 10px 10px;
+}
+.detalhe-titulo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  font-size: .8rem;
+  font-weight: 700;
+  color: var(--texto);
+  margin-bottom: 6px;
+}
+.detalhe-titulo .codigo { font-size: .8rem; }
+.detalhe-nota { font-weight: 400; color: var(--apagado); }
+.detalhe-nota::before { content: "— "; }
+.detalhe-caixa .estrutura { border: 0; border-radius: 0; }
 .estrutura { width: 100%; border-collapse: collapse; font-size: .82rem; background: #fff; border: 1px solid var(--borda); border-radius: 6px; }
-.estrutura th { font-size: .7rem; text-transform: uppercase; letter-spacing: .03em; color: var(--apagado); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--borda); white-space: nowrap; }
-.estrutura td { padding: 5px 8px; border-bottom: 1px solid #eef0f3; }
+/* Cabeçalho da tabela de dentro em letra normal (sem caixa alta), para não parecer a tabela principal */
+.estrutura th {
+  font-size: .74rem; font-weight: 600; color: var(--apagado); text-align: left; padding: 5px 6px;
+  border-bottom: 1px solid var(--borda); white-space: normal; line-height: 1.2; vertical-align: bottom;
+  text-transform: none; letter-spacing: 0; background: none;
+}
+.estrutura td { padding: 4px 6px; border-bottom: 1px solid #eef0f3; }
 .estrutura tr.sem-preco td { background: var(--alerta-claro); }
 .estrutura tfoot td { font-weight: 600; border-top: 1px solid var(--borda); border-bottom: 0; }
 .estrutura .campo-tabela.num { width: 72px; }
