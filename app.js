@@ -725,52 +725,6 @@
       </table></div>`;
   }
 
-  // Traz da planilha de cotações (uma vez) os itens que ainda não estão no cadastro
-  async function importarCotacoes(botao) {
-    const status = $('#statusImportarCotacoes');
-    botao.disabled = true;
-    status.className = 'status-import';
-    try {
-      const lido = await window.PlanilhaGoogle.lerCotacoes({
-        clientId: configGoogle('googleClientId'),
-        planilha: configGoogle('googleCotacoes'),
-        importador: window.ImportarPlanilha,
-        aoAndar: t => { status.textContent = t; },
-      });
-      const envios = [];
-      const vistos = new Set();
-      const r = { cotados: 0, montados: 0, jaTinha: 0 };
-      for (const [descricao, un, preco, data] of lido.cotados || []) {
-        const id = idItem(descricao);
-        if (!id || vistos.has('c' + id)) continue;
-        vistos.add('c' + id);
-        if (cadastro.cotados.has(id)) { r.jaTinha++; continue; }
-        envios.push(window.Nuvem.gravarItem('cotados', id, { descricao, un: un || 'UN', preco: Number(preco) || 0, data: data || '' }));
-        r.cotados++;
-      }
-      for (const m of lido.montados || []) {
-        const id = idItem(m.d);
-        if (!id || vistos.has('m' + id)) continue;
-        vistos.add('m' + id);
-        if (cadastro.montados.has(id)) { r.jaTinha++; continue; }
-        const pecas = m.e.map(([tipo, cod, desc, un, qtd]) => ({ tipo: tipo === 'cotado' ? 'cotado' : 'mp', cod: cod || '', desc: desc || '', un: un || '', qtd: Number(qtd) || 0 }));
-        envios.push(window.Nuvem.gravarItem('montados', id, { descricao: m.d, pecas }));
-        r.montados++;
-      }
-      status.textContent = 'Enviando para a nuvem…';
-      await Promise.all(envios);
-      status.className = 'status-import ok';
-      status.textContent = `Pronto: ${r.cotados} item(ns) cotado(s) e ${r.montados} item(ns) montado(s) trazidos da planilha.`
-        + (r.jaTinha ? ` ${r.jaTinha} já estavam cadastrados e ficaram como estão.` : '')
-        + ' Daqui para a frente, cadastre e altere os itens aqui no app.';
-    } catch (e) {
-      status.className = 'status-import erro';
-      status.textContent = 'Não consegui importar: ' + explicarCadastro(e) + '.';
-    } finally {
-      botao.disabled = false;
-    }
-  }
-
   function ligarCadastro() {
     $('#filtroCotados').addEventListener('input', renderCadastro);
     $('#btnNovoCotado').addEventListener('click', () => abrirDialogoCotado({}));
@@ -807,7 +761,6 @@
       if (montadosAbertos.has(m.id)) montadosAbertos.delete(m.id); else montadosAbertos.add(m.id);
       renderCadastro();
     });
-    $('#btnImportarCotacoes').addEventListener('click', e => importarCotacoes(e.currentTarget));
   }
 
   async function iniciarNuvem() {

@@ -119,13 +119,11 @@ Itens que foram pesquisados, mas nunca comprados, não estão na planilha de cus
 - **Quando o item for comprado** e entrar na planilha de custos, exclua-o do Cadastro de itens (**✕**), para não aparecer duas vezes na busca. Os custeios que já usam o item continuam com o preço que têm.
 - A lista mostra quem alterou cada item por último.
 
-**Trazer os itens da planilha de cotações (uma vez só):** no fim da tela **Cadastro de itens**, abra **Trazer os itens da planilha de cotações** e clique em **Importar da planilha de cotações**. O app copia os itens cotados e os itens montados (aba Estruturas) que ainda não estão no cadastro; os que já estão ficam como estão. Depois disso a planilha de cotações não é mais usada. A importação lê a primeira aba da planilha, com este cabeçalho numa das 10 primeiras linhas:
+Sem a nuvem, o app ainda usa a planilha de cotações como antes: os itens são cadastrados nela e lidos em **Atualizar da planilha do Google**. O app lê a primeira aba, com este cabeçalho numa das 10 primeiras linhas:
 
 | Descricao | Unidade | Valor da ultima analise | Data da última analise |
 |---|---|---|---|
 | PARAFUSO SEXTAVADO MAQ RI | CT | R$ 20,50 | 19/11/2026 |
-
-Sem a nuvem, o app ainda usa a planilha de cotações como antes: os itens são cadastrados nela e lidos em **Atualizar da planilha do Google**.
 
 ## Itens montados
 
