@@ -331,12 +331,11 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
 .itens td.desc { min-width: 180px; width: 100%; }
 .itens th { white-space: normal; line-height: 1.25; }
 .itens td, .itens th { padding-left: 6px; padding-right: 6px; }
-/* Cabeçalho em dois níveis: Custo (unit. / total) | Preço sugerido (unit. / total) */
+/* Cabeçalho em dois níveis: Custo (unit. / total) */
 .itens thead tr.grupos th { border-bottom: 0; padding-bottom: 2px; }
 .itens thead th.grupo { text-align: center; color: var(--texto); }
 .itens thead tr:last-child th { padding-top: 2px; }
 .itens thead th.col-exp { text-align: center; }
-.itens .ini-preco { border-left: 1px solid var(--borda-forte); }
 .itens .col-exp { width: 52px; padding-left: 9px; }
 .col-exp-dentro { display: flex; align-items: center; gap: 2px; }
 .n-item {
@@ -349,11 +348,13 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
 }
 .itens td.col-cod .tag { display: table; margin-bottom: 3px; }
 .tag-produto { background: #e9edf3; color: #3d4a5e; }
-.itens [data-edita="precoManual"].campo-tabela.num { width: 84px; }
-.itens [data-edita="preco"].campo-tabela.num { width: 84px; }
+.itens [data-edita="custoManual"].campo-tabela.num { width: 84px; }
+/* Avulso sem composição não tem ↺: a margem deixa o campo alinhado com os outros custos */
+.itens [data-edita="preco"].campo-tabela.num { width: 84px; margin-right: 30px; }
 .itens [data-edita="qtd"].campo-tabela.num { width: 64px; }
 .campo-desc { display: block; resize: none; overflow: hidden; line-height: 1.35; field-sizing: content; min-height: 0; }
 .itens .sub { font-size: .78rem; color: var(--apagado); margin-top: 2px; padding-left: 7px; }
+.itens .sub.alerta { color: var(--alerta); }
 /* Campo editável dentro das tabelas: sempre com caixa branca e borda, para não se confundir com
    os valores calculados (que aparecem como texto solto) */
 .campo-tabela {
@@ -372,10 +373,11 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
 [data-edita="qtd"].campo-tabela.num { width: 72px; }
 .campo-qtd { display: inline-flex; align-items: center; gap: 4px; }
 .campo-qtd .un { font-size: .75rem; color: var(--apagado); }
-.campo-preco { display: inline-flex; align-items: center; gap: 2px; }
-.campo-preco .btn-icone { visibility: hidden; }
-tr.preco-manual .campo-preco .btn-icone { visibility: visible; }
-tr.preco-manual [data-edita="precoManual"] { background: var(--alerta-claro); border-color: #d9a54a; }
+.campo-custo { display: inline-flex; align-items: center; gap: 2px; }
+.campo-custo .btn-icone { visibility: hidden; }
+/* Custo digitado à mão: campo amarelo e ↺ para voltar ao calculado */
+tr.custo-manual .campo-custo .btn-icone { visibility: visible; }
+tr.custo-manual [data-edita="custoManual"] { background: var(--alerta-claro); border-color: #d9a54a; }
 
 /* Setinha ▸: botão azul, para ficar claro que abre as matérias-primas / a composição */
 .btn-icone[data-acao="expandir"] { background: var(--acento-claro); color: var(--acento-escuro); font-weight: 700; }
@@ -447,10 +449,6 @@ tr.detalhe > td { padding: 0 10px 12px 44px; background: var(--detalhe); }
 .linhas-resumo .discreto { font-size: .82rem; }
 .campos-resumo { display: grid; gap: 10px; padding: 12px 0; margin: 8px 0; border-top: 1px solid var(--borda); border-bottom: 1px solid var(--borda); }
 .campos-resumo input, .campos-resumo select { width: 100%; }
-.bloco-preco { margin-top: 12px; padding: 12px; border: 1px solid var(--borda); border-radius: 8px; background: #f8f9fb; }
-.bloco-preco h3 { margin: 0 0 8px; font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--suave); }
-.bloco-preco label { margin-bottom: 6px; }
-.bloco-preco input { width: 100%; }
 .acoes-resumo { display: grid; gap: 8px; margin-top: 14px; }
 .acoes-resumo label.check { white-space: normal; font-size: .85rem; color: var(--suave); }
 .acoes-resumo .linha-botoes > .btn { flex: 1; }
@@ -548,6 +546,7 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
   .imp-num { text-align: right; }
   .imp-titulo { font-size: 14pt; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
   .imp-cliente { border-collapse: collapse; margin-bottom: 14px; }
+  .imp-nota { font-size: 8.5pt; color: #444; margin: -4px 0 10px; }
   .imp-cliente th { text-align: left; padding: 2px 14px 2px 0; color: #444; font-weight: 600; }
   .imp-cliente td { padding: 2px 0; }
   .imp-tabela { width: 100%; border-collapse: collapse; margin-bottom: 10px; }

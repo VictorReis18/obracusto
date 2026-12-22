@@ -1,8 +1,8 @@
 /*
  * ObraCusto — custeio (uso interno): levanta o custo que depois serve de base para o orçamento ao cliente.
  * Cada produto da aba BD_Estruturas tem a lista de matérias-primas que usa. O custeio soma
- * essas matérias-primas (quantidade × valor da última compra) para chegar no custo, e aplica
- * um markup para sugerir um preço de referência.
+ * essas matérias-primas (quantidade × valor da última compra) para chegar no custo. O custo
+ * unitário de qualquer item pode ser digitado à mão (custoManual) no lugar do calculado.
  *
  * No código, cada custeio é chamado de "orçamento" (orcs / atual), como nos dados já salvos.
  *
@@ -49,7 +49,6 @@
   const fmtMoeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const fmtQtd = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 });
   const fmt2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const fmtPct = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
   const fmtIpi = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 2 });
 
   const moeda = v => fmtMoeda.format(v || 0);
@@ -262,7 +261,6 @@
   let orcs = nuvem ? [] : ler(CHAVES.orcs, []);
   let config = Object.assign({
     proximoNumero: 1,
-    markupPadrao: 1,
     baseCustoPadrao: 'sem',
     ...GOOGLE_PADRAO,
     ultimoId: null,
@@ -852,7 +850,6 @@
       data: hoje(),
       obs: '',
       baseCusto: config.baseCustoPadrao,
-      markup: config.markupPadrao,
       itens: [],
       precosDe: base.importadoEm,
     };
@@ -870,23 +867,25 @@
     return { sem: it.preco || 0, com: it.preco || 0, semPreco: 0 };
   }
 
-  // custo = custo considerado (s/ ou c/ IPI, conforme o custeio); preco = preço sugerido de referência
+  // Custo unitário digitado à mão (custoManual): substitui o calculado e vale igual sem e com IPI
+  const temCustoManual = it => it.custoManual != null && !(it.tipo === 'avulso' && !temComposicao(it));
+
+  // custo = custo considerado (s/ ou c/ IPI, conforme o custeio)
   function calcular(o) {
-    const t = { custoSem: 0, custoCom: 0, custo: 0, preco: 0 };
+    const t = { custoSem: 0, custoCom: 0, custo: 0 };
     const linhas = o.itens.map(it => {
-      const c = custoItem(it);
+      const calc = custoItem(it);
+      const manual = temCustoManual(it);
+      const c = manual ? { sem: it.custoManual, com: it.custoManual, semPreco: 0 } : calc;
       const custoUnit = o.baseCusto === 'com' ? c.com : c.sem;
-      const precoUnit = it.precoManual != null ? it.precoManual : custoUnit * (o.markup || 0);
-      const l = { it, c, custoUnit, custoTotal: custoUnit * it.qtd, precoUnit, precoTotal: precoUnit * it.qtd };
+      const calcUnit = o.baseCusto === 'com' ? calc.com : calc.sem;
+      const l = { it, c, calc, manual, custoUnit, calcUnit, custoTotal: custoUnit * it.qtd };
       t.custoSem += c.sem * it.qtd;
       t.custoCom += c.com * it.qtd;
       t.custo += l.custoTotal;
-      t.preco += l.precoTotal;
       return l;
     });
     t.ipi = t.custoCom - t.custoSem;
-    t.margem = t.preco - t.custo;
-    t.margemPct = t.preco ? t.margem / t.preco : 0;
     return { linhas, t };
   }
 
@@ -945,20 +944,20 @@
       item.qtd += qtd;
     } else if (r.tipo === 'montado') {
       item = {
-        id: novoId(), tipo: 'avulso', codigo: '', descricao: r.descricao, un: 'UN', qtd, preco: 0, precoManual: null,
+        id: novoId(), tipo: 'avulso', codigo: '', descricao: r.descricao, un: 'UN', qtd, preco: 0, custoManual: null,
         montado: r.descricao, estrutura: r.estrutura.map(c => c.slice()),
       };
       atual.itens.push(item);
     } else if (r.tipo === 'produto') {
       item = {
         id: novoId(), tipo: 'produto', codigo: r.codigo, descricao: r.descricao, grupo: r.grupo,
-        qtd, estrutura: estruturaDe(r.codigo), precoManual: null,
+        qtd, estrutura: estruturaDe(r.codigo), custoManual: null,
       };
       atual.itens.push(item);
     } else {
       item = {
         id: novoId(), tipo: r.tipo, codigo: r.codigo, descricao: r.descricao, descBase: r.descricao,
-        un: r.un, qtd, preco: r.preco, ipi: r.ipi, data: r.data, precoManual: null,
+        un: r.un, qtd, preco: r.preco, ipi: r.ipi, data: r.data, custoManual: null,
       };
       atual.itens.push(item);
     }
@@ -1095,7 +1094,6 @@
     for (const el of $$('#tela-editor [data-campo]')) {
       const k = el.dataset.campo;
       let v = atual[k];
-      if (k === 'markup') v = fmtQtd.format(v || 0);
       v = v == null ? '' : String(v);
       if (el.value !== v) el.value = v; // sem mexer no cursor de quem está no campo
       el.classList.remove('invalido');
@@ -1289,12 +1287,17 @@
     if (composto) sub.push(`${it.estrutura.length} item(ns) na composição`);
     if (l.c.semPreco) sub.push(`<span class="alerta">⚠ ${l.c.semPreco} matéria(s)-prima(s) sem preço na planilha</span>`);
 
-    // Avulso sem composição: custo digitado. Com composição: soma das matérias-primas, como um produto.
+    // Avulso sem composição: só existe o custo digitado. Nos outros, o campo mostra o custo calculado
+    // e aceita um valor digitado à mão (fica amarelo; ↺ volta ao calculado).
     const custoUnit = it.tipo === 'avulso' && !composto
       ? `<input class="campo-tabela num" data-edita="preco" value="${fmt2.format(it.preco || 0)}" inputmode="decimal" aria-label="Custo unitário">`
-      : `<span data-calc="custoUnit">${moeda(l.custoUnit)}</span>`;
+      : `<span class="campo-custo">
+          <input class="campo-tabela num" data-edita="custoManual" value="${fmt2.format(l.custoUnit)}" inputmode="decimal"
+            aria-label="Custo unitário" title="Calculado pela planilha. Digite um valor para usar outro custo neste custeio.">
+          <button type="button" class="btn-icone" data-acao="custoAuto" title="Voltar ao custo calculado">↺</button>
+        </span>`;
 
-    let h = `<tr data-id="${it.id}" class="tipo-${it.tipo} ${aberto ? 'aberto' : ''} ${it.precoManual != null ? 'preco-manual' : ''}">
+    let h = `<tr data-id="${it.id}" class="tipo-${it.tipo} ${aberto ? 'aberto' : ''} ${l.manual ? 'custo-manual' : ''}">
       <td class="col-exp"><div class="col-exp-dentro">
         <span class="n-item" title="Item ${n}">${n}</span>
         ${it.tipo === 'produto' || it.tipo === 'avulso'
@@ -1307,25 +1310,20 @@
         <textarea class="campo-tabela campo-desc" data-edita="descricao" rows="2" aria-label="Descrição"
           placeholder="${it.tipo === 'avulso' ? 'Descreva o item (ex.: frete, instalação)' : 'Sem descrição na planilha — digite uma'}">${esc(it.descricao)}</textarea>
         ${sub.length ? `<div class="sub">${sub.join(' · ')}</div>` : ''}
+        <div class="sub alerta" data-calc="notaManual"${l.manual ? '' : ' hidden'}>Custo digitado à mão (calculado: ${moeda(l.calcUnit)})</div>
       </td>
       <td class="num"><span class="campo-qtd">
         <input class="campo-tabela num" data-edita="qtd" value="${qtdFmt(it.qtd)}" inputmode="decimal" aria-label="Quantidade">
       </span></td>
       <td class="num">${custoUnit}</td>
       <td class="num" data-calc="custoTotal">${moeda(l.custoTotal)}</td>
-      <td class="num ini-preco"><span class="campo-preco">
-        <input class="campo-tabela num" data-edita="precoManual" value="${fmt2.format(l.precoUnit)}" inputmode="decimal"
-          aria-label="Preço sugerido unitário" title="Calculado como custo × markup. Digite um valor para testar um preço e ver a margem.">
-        <button type="button" class="btn-icone" data-acao="precoAuto" title="Voltar ao preço calculado (custo × markup)">↺</button>
-      </span></td>
-      <td class="num" data-calc="precoTotal">${moeda(l.precoTotal)}</td>
       <td><button type="button" class="btn-icone perigo" data-acao="remover" title="Remover item" aria-label="Remover item">✕</button></td>
     </tr>`;
     if (aberto) {
       const titulo = it.tipo === 'avulso'
         ? `Composição do item ${n}<span class="detalhe-nota">peças por unidade; o total já considera a quantidade do item</span>`
         : `Matérias-primas do item ${n}${it.codigo ? ` · <span class="codigo">${esc(it.codigo)}</span>` : ''}<span class="detalhe-nota">quantidade por unidade e total para a quantidade do item</span>`;
-      h += `<tr class="detalhe tipo-${it.tipo}" data-detalhe="${it.id}"><td colspan="9">
+      h += `<tr class="detalhe tipo-${it.tipo}" data-detalhe="${it.id}"><td colspan="7">
         <div class="detalhe-caixa"><div class="detalhe-titulo">${titulo}</div>
         <div class="detalhe-conteudo">${htmlDetalhe(it)}</div></div></td></tr>`;
     }
@@ -1352,14 +1350,13 @@
         <tr class="grupos">
           <th class="col-exp" rowspan="2">Nº</th><th rowspan="2">Tipo / código</th><th class="editavel" rowspan="2">Descrição</th>
           <th class="num editavel" rowspan="2">Qtd</th>
-          <th class="grupo" colspan="2">Custo</th><th class="grupo ini-preco" colspan="2">Preço sugerido</th><th rowspan="2"></th>
+          <th class="grupo" colspan="2">Custo</th><th rowspan="2"></th>
         </tr>
-        <tr><th class="num">Unit.</th><th class="num">Total</th><th class="num editavel ini-preco">Unit.</th><th class="num">Total</th></tr>
+        <tr><th class="num editavel">Unit.</th><th class="num">Total</th></tr>
       </thead>
       <tbody>${linhas.map(htmlLinhaItem).join('')}</tbody>
       <tfoot><tr><td></td><td colspan="4">${linhas.length} item(ns)</td>
-        <td class="num" data-calc="tCusto">${moeda(t.custo)}</td><td class="ini-preco"></td>
-        <td class="num" data-calc="tPreco">${moeda(t.preco)}</td><td></td></tr></tfoot>
+        <td class="num" data-calc="tCusto">${moeda(t.custo)}</td><td></td></tr></tfoot>
     </table></div>`;
     for (const l of linhas) if (l.it.tipo === 'avulso' && expandidos.has(l.it.id)) ligarComposicao(l.it);
   }
@@ -1406,12 +1403,13 @@
         const tr = tbody.querySelector(`tr[data-id="${l.it.id}"]`);
         if (!tr) continue;
         const set = (k, v) => { const el = tr.querySelector(`[data-calc="${k}"]`); if (el) el.textContent = v; };
-        set('custoUnit', moeda(l.custoUnit));
         set('custoTotal', moeda(l.custoTotal));
-        set('precoTotal', moeda(l.precoTotal));
-        const ip = tr.querySelector('[data-edita="precoManual"]');
-        if (ip && document.activeElement !== ip) ip.value = fmt2.format(l.precoUnit);
-        tr.classList.toggle('preco-manual', l.it.precoManual != null);
+        set('notaManual', `Custo digitado à mão (calculado: ${moeda(l.calcUnit)})`);
+        const nota = tr.querySelector('[data-calc="notaManual"]');
+        if (nota) nota.hidden = !l.manual;
+        const ic = tr.querySelector('[data-edita="custoManual"]');
+        if (ic && document.activeElement !== ic) ic.value = fmt2.format(l.custoUnit);
+        tr.classList.toggle('custo-manual', l.manual);
         if (expandidos.has(l.it.id)) {
           const d = tbody.querySelector(`tr[data-detalhe="${l.it.id}"] .detalhe-conteudo`);
           if (d && l.it.tipo === 'avulso') atualizarComposicao(d, l.it);
@@ -1421,7 +1419,6 @@
       const tf = $('#vistaItens table.itens > tfoot');
       if (tf) {
         tf.querySelector('[data-calc="tCusto"]').textContent = moeda(t.custo);
-        tf.querySelector('[data-calc="tPreco"]').textContent = moeda(t.preco);
       }
     }
     if (vista === 'mp') $('#vistaMp').innerHTML = htmlConsolidado();
@@ -1435,8 +1432,6 @@
     $('#rCustoCom').textContent = moeda(t.custoCom);
     $('#rCustoRotulo').textContent = `Custo total (${atual.baseCusto === 'com' ? 'c/' : 's/'} IPI)`;
     $('#rCusto').textContent = moeda(t.custo);
-    $('#rPreco').textContent = moeda(t.preco);
-    $('#rMargem').textContent = t.preco ? `${moeda(t.margem)} (${fmtPct.format(t.margemPct)})` : '—';
   }
 
   function ligarEditor() {
@@ -1445,26 +1440,14 @@
       const el = e.target;
       const k = el.dataset.campo;
       if (!k || !atual) return;
-      if (k === 'markup') {
-        const v = numero(el.value);
-        const ok = v != null && v >= 0;
-        el.classList.toggle('invalido', !ok);
-        if (!ok) return;
-        atual[k] = v;
-      } else {
-        atual[k] = el.value;
-      }
+      atual[k] = el.value;
       if (k === 'cliente') renderTitulo();
-      if (k === 'markup' || k === 'baseCusto') atualizarNumeros();
+      if (k === 'baseCusto') atualizarNumeros();
       salvar();
     });
     $('#tela-editor').addEventListener('change', e => {
       const k = e.target.dataset.campo;
       if (k === 'baseCusto') { atual.baseCusto = e.target.value; atualizarNumeros(); salvar(); }
-      if (k === 'markup' && atual) {
-        e.target.value = fmtQtd.format(atual[k] || 0);
-        e.target.classList.remove('invalido');
-      }
     });
 
     // Tabela de itens
@@ -1487,14 +1470,14 @@
       if (!it) return;
       if (campo === 'descricao') {
         it.descricao = el.value;
-      } else if (campo === 'precoManual') {
+      } else if (campo === 'custoManual') {
         if (!el.value.trim()) {
-          it.precoManual = null;
+          it.custoManual = null;
         } else {
           const v = numero(el.value);
           el.classList.toggle('invalido', v == null || v < 0);
           if (v == null || v < 0) return;
-          it.precoManual = v;
+          it.custoManual = v;
         }
         atualizarNumeros();
       } else {
@@ -1520,7 +1503,7 @@
       el.classList.remove('invalido');
       if (campo === 'qtd') el.value = qtdFmt(it.qtd);
       if (campo === 'preco') el.value = fmt2.format(it.preco || 0);
-      if (campo === 'precoManual') atualizarNumeros();
+      if (campo === 'custoManual') atualizarNumeros();
     });
     vi.addEventListener('keydown', e => {
       if (e.key === 'Enter' && e.target.matches('.campo-tabela')) {
@@ -1558,8 +1541,8 @@
         renderItens();
         renderResumo();
         renderAvisoPrecos();
-      } else if (b.dataset.acao === 'precoAuto') {
-        it.precoManual = null;
+      } else if (b.dataset.acao === 'custoAuto') {
+        it.custoManual = null;
         atualizarNumeros();
         salvar();
       }
@@ -1571,7 +1554,7 @@
     }));
 
     $('#btnAvulso').addEventListener('click', () => {
-      const it = { id: novoId(), tipo: 'avulso', codigo: '', descricao: '', un: 'UN', qtd: 1, preco: 0, precoManual: null };
+      const it = { id: novoId(), tipo: 'avulso', codigo: '', descricao: '', un: 'UN', qtd: 1, preco: 0, custoManual: null };
       atual.itens.push(it);
       vista = 'itens';
       salvar();
@@ -1760,11 +1743,10 @@
       <td>${esc(l.it.codigo)}</td>
       <td>${esc(l.it.descricao || l.it.codigo)}</td>
       <td class="num">${qtdFmt(l.it.qtd)}${l.it.tipo !== 'produto' && l.it.un ? ' ' + esc(l.it.un) : ''}</td>
-      <td class="num">${moeda(l.custoUnit)}</td>
+      <td class="num">${moeda(l.custoUnit)}${l.manual ? ' *' : ''}</td>
       <td class="num">${moeda(l.custoTotal)}</td>
-      <td class="num">${moeda(l.precoUnit)}</td>
-      <td class="num">${moeda(l.precoTotal)}</td>
     </tr>`).join('');
+    const algumManual = linhas.some(l => l.manual);
 
     let h = `<div class="imp-cabecalho">
       <div class="imp-marca">
@@ -1784,26 +1766,21 @@
     ${cli ? `<table class="imp-cliente">${cli}</table>` : ''}
     <table class="imp-tabela">
       <thead><tr><th>#</th><th>Código</th><th>Descrição</th><th class="num">Qtd</th>
-        <th class="num">Custo unit.</th><th class="num">Custo total</th>
-        <th class="num">Preço sug. unit.</th><th class="num">Preço sug. total</th></tr></thead>
-      <tbody>${itens || '<tr><td colspan="8">Sem itens.</td></tr>'}</tbody>
+        <th class="num">Custo unit.</th><th class="num">Custo total</th></tr></thead>
+      <tbody>${itens || '<tr><td colspan="6">Sem itens.</td></tr>'}</tbody>
     </table>
+    ${algumManual ? '<p class="imp-nota">* Custo unitário digitado à mão no custeio, no lugar do calculado pela planilha.</p>' : ''}
     <table class="imp-totais">
       <tr><td>Custo s/ IPI</td><td class="num">${moeda(t.custoSem)}</td></tr>
       <tr><td>IPI</td><td class="num">${moeda(t.ipi)}</td></tr>
       <tr><td>Custo c/ IPI</td><td class="num">${moeda(t.custoCom)}</td></tr>
       <tr class="total"><td>Custo total (${ipi} IPI)</td><td class="num">${moeda(t.custo)}</td></tr>
-    </table>
-    <table class="imp-totais imp-pequena">
-      <tr><td>Markup de referência</td><td class="num">× ${fmtQtd.format(o.markup)}</td></tr>
-      <tr class="destaque"><td>Preço sugerido</td><td class="num">${moeda(t.preco)}</td></tr>
-      <tr><td>Margem sobre o preço</td><td class="num">${moeda(t.margem)} (${fmtPct.format(t.margemPct)})</td></tr>
     </table>`;
 
     const produtos = o.itens.filter(it => it.tipo === 'produto' || temComposicao(it));
     if (detalhar && produtos.length) {
       h += `<div class="imp-secao">Matérias-primas por produto</div>` + produtos.map(it => `
-        <div class="imp-produto-titulo">${it.codigo ? esc(it.codigo) + ' — ' : ''}${esc(it.descricao)} · ${qtdFmt(it.qtd)} un. · custo unit. ${moeda(custoEstrutura(it.estrutura).sem)} s/ IPI</div>
+        <div class="imp-produto-titulo">${it.codigo ? esc(it.codigo) + ' — ' : ''}${esc(it.descricao)} · ${qtdFmt(it.qtd)} un. · custo unit. ${moeda(custoEstrutura(it.estrutura).sem)} s/ IPI${temCustoManual(it) ? ` (no custeio: ${moeda(it.custoManual)}, digitado à mão)` : ''}</div>
         <table class="imp-tabela imp-pequena">
           <thead><tr><th>Código</th><th>Matéria-prima</th><th>Un</th><th class="num">Qtd / unid.</th><th class="num">Qtd total</th>
             <th class="num">Valor unit.</th><th class="num">Total s/ IPI</th></tr></thead>
@@ -1850,22 +1827,26 @@
     botao.disabled = true;
     try {
       const JSZip = await carregarScript('lib/jszip.min.js', 'JSZip');
-      const blocos = o.itens.filter(it => it.tipo === 'produto' || temComposicao(it)).map(it => ({
+      // Item com custo digitado à mão vai em "OUTROS ITENS" com esse custo (as matérias-primas não batem com ele)
+      const emBloco = it => (it.tipo === 'produto' || temComposicao(it)) && !temCustoManual(it);
+      const blocos = o.itens.filter(emBloco).map(it => ({
         ref: it.codigo,
         descricao: it.descricao,
         qtd: it.qtd,
         itens: it.estrutura.map(r => ({ codigo: r[0], descricao: r[1], un: r[2], qtd: r[3], preco: r[4], ipi: r[5], data: r[6] })),
       }));
-      const outros = o.itens.filter(it => it.tipo !== 'produto' && !temComposicao(it));
+      const outros = o.itens.filter(it => !emBloco(it));
       if (outros.length) {
         blocos.push({
           ref: '',
           descricao: 'OUTROS ITENS (matérias-primas avulsas e custos extras)',
           qtd: 1,
-          itens: outros.map(it => ({
-            codigo: it.codigo, descricao: it.descricao, un: it.un, qtd: it.qtd,
-            preco: it.preco || 0, ipi: it.ipi || 0, data: it.data || '',
-          })),
+          itens: outros.map(it => temCustoManual(it)
+            ? { codigo: it.codigo, descricao: it.descricao, un: it.un || 'UN', qtd: it.qtd, preco: it.custoManual, ipi: 0, data: '' }
+            : {
+              codigo: it.codigo, descricao: it.descricao, un: it.un, qtd: it.qtd,
+              preco: it.preco || 0, ipi: it.ipi || 0, data: it.data || '',
+            }),
         });
       }
       const nome = [o.cliente, o.obra].filter(Boolean).join(' – ') || `Nº ${numOrc(o.numero)}`;
@@ -1897,7 +1878,7 @@
       return;
     }
     $('#lista').innerHTML = `<div class="tabela-rolagem"><table class="tabela lista">
-      <thead><tr><th>Nº</th><th>Data</th><th>Cliente</th><th>Obra / projeto</th><th class="num">Itens</th><th class="num">Custo total</th><th class="num">Preço sugerido</th><th>Alterado em</th><th></th></tr></thead>
+      <thead><tr><th>Nº</th><th>Data</th><th>Cliente</th><th>Obra / projeto</th><th class="num">Itens</th><th class="num">Custo total</th><th>Alterado em</th><th></th></tr></thead>
       <tbody>${lista.map(o => {
         const { t } = calcular(o);
         const outros = nuvem ? outrosNoCusteio(o.id) : [];
@@ -1910,7 +1891,6 @@
         <td>${esc(o.obra)}</td>
         <td class="num">${o.itens.length}</td>
         <td class="num">${moeda(t.custo)}</td>
-        <td class="num">${moeda(t.preco)}</td>
         <td>${dataBR(o.atualizadoEm)}${autor ? `<div class="sub">por ${esc(nomeDe(autor))}</div>` : ''}</td>
         <td class="acoes">
           <button type="button" class="btn pequeno" data-acao="abrir">Abrir</button>
@@ -2001,7 +1981,7 @@
 
     for (const el of $$('[data-config]')) {
       const k = el.dataset.config;
-      el.value = k === 'markupPadrao' ? fmtQtd.format(config[k]) : config[k];
+      el.value = config[k];
     }
 
     // Login Google só funciona com o app aberto pelo atalho (http://localhost:8765)
@@ -2167,14 +2147,7 @@
     $('#tela-base').addEventListener('input', e => {
       const k = e.target.dataset.config;
       if (!k) return;
-      if (k === 'markupPadrao') {
-        const v = numero(e.target.value);
-        e.target.classList.toggle('invalido', v == null || v < 0);
-        if (v == null || v < 0) return;
-        config[k] = v;
-      } else {
-        config[k] = e.target.value;
-      }
+      config[k] = e.target.value;
       salvarConfig();
     });
     $('#tela-base').addEventListener('change', e => {

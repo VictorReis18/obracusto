@@ -115,15 +115,6 @@
               <div class="total"><dt id="rCustoRotulo">Custo total</dt><dd id="rCusto"></dd></div>
             </dl>
 
-            <div class="bloco-preco">
-              <h3>Referência para o orçamento</h3>
-              <label>Markup (×) <input data-campo="markup" inputmode="decimal" title="Preço sugerido = custo considerado × markup"></label>
-              <dl class="linhas-resumo">
-                <div><dt>Preço sugerido</dt><dd id="rPreco"></dd></div>
-                <div class="discreto"><dt>Margem sobre o preço</dt><dd id="rMargem"></dd></div>
-              </dl>
-            </div>
-
             <div class="acoes-resumo">
               <button type="button" class="btn primario" data-acao="imprimir">Imprimir custeio / salvar PDF</button>
               <label class="check"><input type="checkbox" id="impDetalhe"> Detalhar matérias-primas de cada produto</label>
@@ -235,7 +226,6 @@
         <div class="cartao">
           <h2>Preferências</h2>
           <div class="grade-campos">
-            <label class="largo">Markup padrão (×) <input data-config="markupPadrao" inputmode="decimal"></label>
             <label class="largo">Custo considerado padrão
               <select data-config="baseCustoPadrao">
                 <option value="sem">Sem IPI</option>
@@ -243,7 +233,7 @@
               </select>
             </label>
           </div>
-          <p class="ajuda">Os valores padrão valem para os próximos custeios criados.</p>
+          <p class="ajuda">O valor padrão vale para os próximos custeios criados.</p>
         </div>
       </div>
 
