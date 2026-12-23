@@ -1059,8 +1059,15 @@
     let naoEncontrados = 0;
     for (const it of atual.itens) {
       if (it.tipo === 'produto') {
-        if (base.produtos[it.codigo]) it.estrutura = estruturaDe(it.codigo);
-        else naoEncontrados++;
+        if (base.produtos[it.codigo]) {
+          // Valor unit. digitado à mão continua; só o valor da planilha guardado ao lado é atualizado
+          const manuais = new Map((it.estrutura || []).filter(precoCompManual).map(r => [r[0] || r[1], r[4]]));
+          it.estrutura = estruturaDe(it.codigo).map(r => {
+            const k = r[0] || r[1];
+            if (manuais.has(k)) { r[7] = null; r[8] = r[4]; r[4] = manuais.get(k); }
+            return r;
+          });
+        } else naoEncontrados++;
       } else if (it.tipo === 'mp') {
         const m = indiceMps.find(x => (x.codigo || x.descricao) === (it.codigo || it.descBase));
         if (m) Object.assign(it, { preco: m.preco, ipi: m.ipi, data: m.data, un: m.un });
@@ -1072,7 +1079,8 @@
       } else if (temComposicao(it)) {
         for (const r of it.estrutura) {
           const m = acharComponente(r);
-          if (m) Object.assign(r, { 2: m.un, 4: m.preco, 5: m.ipi || 0, 6: m.data });
+          if (m && precoCompManual(r)) Object.assign(r, { 2: m.un, 5: m.ipi || 0, 6: m.data, 8: m.preco });
+          else if (m) Object.assign(r, { 2: m.un, 4: m.preco, 5: m.ipi || 0, 6: m.data });
           else naoEncontrados++;
         }
       }
@@ -1119,7 +1127,7 @@
     let n = 0;
     for (const it of o.itens) {
       if (it.tipo === 'cotado' && difere(it.descBase || it.descricao, it.preco, it.un)) n++;
-      else if (temComposicao(it)) n += it.estrutura.filter(r => r[7] === 'cotado' && difere(r[1], r[4], r[2])).length;
+      else if (temComposicao(it)) n += it.estrutura.filter(r => r[7] === 'cotado' && difere(r[1], precoCompManual(r) ? r[8] : r[4], r[2])).length;
     }
     return n;
   }
@@ -1140,37 +1148,55 @@
       <button type="button" class="btn pequeno" data-acao="atualizarPrecos">Atualizar preços</button>`;
   }
 
-  function htmlEstrutura(it) {
-    const linhas = it.estrutura.map(r => {
-      const total = r[3] * it.qtd;
-      return `<tr class="${r[4] ? '' : 'sem-preco'}">
+  // Valor unit. de uma matéria-prima dentro de um item do custeio, digitado à mão: r[4] passa a ser o valor
+  // digitado e r[8] guarda o valor da planilha/cadastro (↺ volta para ele; "Atualizar preços" não mexe no digitado).
+  const precoCompManual = r => r[8] != null;
+
+  // Célula "Valor unit.": campo editável (custeio) ou só o valor (catálogo, cadastro)
+  function celulaValorComp(r, editavel) {
+    if (!editavel) return `<td class="num">${r[4] ? moeda(r[4]) : '<span class="alerta">sem preço</span>'}</td>`;
+    return `<td class="num"><span class="campo-custo">
+      <input class="campo-tabela num" data-edita-comp="preco" value="${fmt2.format(r[4] || 0)}" inputmode="decimal"
+        aria-label="Valor unitário" title="${precoCompManual(r) ? `Digitado à mão. Na planilha: ${moeda(r[8])}` : 'Valor da planilha. Digite outro valor para usar neste custeio.'}">
+      <button type="button" class="btn-icone" data-acao="precoCompAuto" title="Voltar ao valor da planilha${precoCompManual(r) ? ` (${moeda(r[8])})` : ''}">↺</button>
+    </span></td>`;
+  }
+
+  const classeLinhaComp = r => `${r[4] ? '' : 'sem-preco'} ${precoCompManual(r) ? 'custo-manual' : ''}`;
+
+  // editavel = dentro de um item do custeio (o Valor unit. pode ser digitado à mão)
+  function htmlEstrutura(it, editavel) {
+    const linhas = it.estrutura.map((r, i) => {
+      const n = numerosComposicao(r, it.qtd);
+      return `<tr class="${classeLinhaComp(r)}"${editavel ? ` data-comp="${i}"` : ''}>
         <td class="codigo">${esc(r[0] || '—')}</td>
         <td>${esc(r[1])}</td>
         <td>${esc(r[2])}</td>
         <td class="num">${qtdFmt(r[3])}</td>
-        <td class="num">${qtdFmt(total)}</td>
-        <td class="num">${r[4] ? moeda(r[4]) : '<span class="alerta">sem preço</span>'}</td>
+        <td class="num" data-calc="qtdTotal">${n.qtdTotal}</td>
+        ${celulaValorComp(r, editavel)}
         <td class="num">${fmtIpi.format(r[5] || 0)}</td>
-        <td class="num">${moeda(total * r[4])}</td>
-        <td class="num">${moeda(total * r[4] * (1 + (r[5] || 0)))}</td>
+        <td class="num" data-calc="sem">${n.sem}</td>
+        <td class="num" data-calc="com">${n.com}</td>
         <td class="num">${dataBR(r[6])}</td>
       </tr>`;
     }).join('');
-    const c = custoEstrutura(it.estrutura);
+    const t = totaisComposicao(it);
     return `<table class="estrutura">
       <thead><tr>
         <th>Código</th><th>Matéria-prima</th><th>Un</th><th class="num">Qtd / unid.</th><th class="num">Qtd total</th>
-        <th class="num">Valor unit.</th><th class="num">IPI</th><th class="num">Total s/ IPI</th><th class="num">Total c/ IPI</th>
+        <th class="num${editavel ? ' editavel' : ''}">Valor unit.</th><th class="num">IPI</th><th class="num">Total s/ IPI</th><th class="num">Total c/ IPI</th>
         <th class="num">Última compra</th>
       </tr></thead>
       <tbody>${linhas || '<tr><td colspan="10">Produto sem matérias-primas na planilha.</td></tr>'}</tbody>
-      <tfoot><tr><td colspan="7">Total para ${qtdFmt(it.qtd)} unidade(s)</td>
-        <td class="num">${moeda(c.sem * it.qtd)}</td><td class="num">${moeda(c.com * it.qtd)}</td><td></td></tr></tfoot>
+      <tfoot><tr><td colspan="7" data-calc="rotulo">${t.rotulo}</td>
+        <td class="num" data-calc="totSem">${t.totSem}</td><td class="num" data-calc="totCom">${t.totCom}</td><td></td></tr></tfoot>
     </table>`;
   }
 
   // ---------- composição de item avulso ----------
-  // Linha da composição: [código, descrição, unidade, qtd por unidade, valor unit., IPI, data, tipo ('mp' | 'cotado')]
+  // Linha da composição: [código, descrição, unidade, qtd por unidade, valor unit., IPI, data, tipo ('mp' | 'cotado'),
+  //                       valor da planilha quando o valor unit. foi digitado à mão]
 
   const numerosComposicao = (r, qtd) => {
     const total = r[3] * qtd;
@@ -1188,7 +1214,7 @@
     const estr = it.estrutura || [];
     const linhas = estr.map((r, i) => {
       const n = numerosComposicao(r, it.qtd);
-      return `<tr class="${r[4] ? '' : 'sem-preco'}" data-comp="${i}">
+      return `<tr class="${classeLinhaComp(r)}" data-comp="${i}">
         <td class="codigo">${r[7] === 'cotado'
           ? `${r[0] ? esc(r[0]) + ' ' : ''}<span class="tag tag-cotado">Cotado</span>`
           : esc(r[0] || '—')}</td>
@@ -1196,7 +1222,7 @@
         <td>${esc(r[2])}</td>
         <td class="num"><input class="campo-tabela num" data-edita-comp="qtd" value="${qtdFmt(r[3])}" inputmode="decimal" aria-label="Quantidade por unidade"></td>
         <td class="num" data-calc="qtdTotal">${n.qtdTotal}</td>
-        <td class="num">${r[4] ? moeda(r[4]) : '<span class="alerta">sem preço</span>'}</td>
+        ${celulaValorComp(r, true)}
         <td class="num">${fmtIpi.format(r[5] || 0)}</td>
         <td class="num" data-calc="sem">${n.sem}</td>
         <td class="num" data-calc="com">${n.com}</td>
@@ -1208,7 +1234,7 @@
     return `<table class="estrutura">
       <thead><tr>
         <th>Código</th><th>Matéria-prima / item</th><th>Un</th><th class="num editavel">Qtd / unid.</th><th class="num">Qtd total</th>
-        <th class="num">Valor unit.</th><th class="num">IPI</th><th class="num">Total s/ IPI</th><th class="num">Total c/ IPI</th>
+        <th class="num editavel">Valor unit.</th><th class="num">IPI</th><th class="num">Total s/ IPI</th><th class="num">Total c/ IPI</th>
         <th class="num">Última compra / análise</th><th></th>
       </tr></thead>
       <tbody>${linhas || `<tr><td colspan="11">Nenhuma matéria-prima ainda. Use a busca abaixo para montar este item.
@@ -1243,14 +1269,17 @@
     };
     for (const tr of $$('tr[data-comp]', d)) {
       const r = it.estrutura[Number(tr.dataset.comp)];
-      if (r) preencher(tr, numerosComposicao(r, it.qtd));
+      if (!r) continue;
+      preencher(tr, numerosComposicao(r, it.qtd));
+      tr.classList.toggle('sem-preco', !r[4]);
+      tr.classList.toggle('custo-manual', precoCompManual(r));
     }
     const tf = $('tfoot', d);
     if (tf) preencher(tf, totaisComposicao(it));
   }
 
   function htmlDetalhe(it) {
-    return it.tipo === 'avulso' ? htmlComposicao(it) : htmlEstrutura(it);
+    return it.tipo === 'avulso' ? htmlComposicao(it) : htmlEstrutura(it, true);
   }
 
   // Liga a busca da composição de um avulso aberto (os campos são recriados a cada desenho da tabela)
@@ -1412,8 +1441,7 @@
         tr.classList.toggle('custo-manual', l.manual);
         if (expandidos.has(l.it.id)) {
           const d = tbody.querySelector(`tr[data-detalhe="${l.it.id}"] .detalhe-conteudo`);
-          if (d && l.it.tipo === 'avulso') atualizarComposicao(d, l.it);
-          else if (d) d.innerHTML = htmlEstrutura(l.it);
+          if (d) atualizarComposicao(d, l.it);
         }
       }
       const tf = $('#vistaItens table.itens > tfoot');
@@ -1459,7 +1487,13 @@
         const v = numero(el.value);
         el.classList.toggle('invalido', v == null || v < 0);
         if (!it || !it.estrutura[i] || v == null || v < 0) return;
-        it.estrutura[i][3] = v;
+        const r = it.estrutura[i];
+        if (el.dataset.editaComp === 'preco') {
+          if (!precoCompManual(r)) r[8] = r[4] || 0; // guarda o valor da planilha na primeira mudança
+          r[4] = v;
+        } else {
+          r[3] = v;
+        }
         atualizarNumeros();
         salvar();
         return;
@@ -1494,7 +1528,8 @@
       if (el.dataset.editaComp) {
         const { it, i } = componenteDe(el);
         el.classList.remove('invalido');
-        if (it && it.estrutura[i]) el.value = qtdFmt(it.estrutura[i][3]);
+        const r = it && it.estrutura[i];
+        if (r) el.value = el.dataset.editaComp === 'preco' ? fmt2.format(r[4] || 0) : qtdFmt(r[3]);
         return;
       }
       const campo = el.dataset.edita;
@@ -1517,6 +1552,17 @@
       if (b.dataset.acao === 'salvarEstrutura') {
         const { it } = componenteDe(b);
         if (it) salvarEstrutura(it, b);
+        return;
+      }
+      if (b.dataset.acao === 'precoCompAuto') {
+        const { it, i } = componenteDe(b);
+        const r = it && it.estrutura[i];
+        if (!r || !precoCompManual(r)) return;
+        r[4] = r[8];
+        r[8] = null;
+        salvar();
+        renderItens();
+        renderResumo();
         return;
       }
       if (b.dataset.acao === 'removerComp') {

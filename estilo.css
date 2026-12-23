@@ -377,7 +377,7 @@ label.check { flex-direction: row; align-items: center; gap: 6px; font-weight: 4
 .campo-custo .btn-icone { visibility: hidden; }
 /* Custo digitado à mão: campo amarelo e ↺ para voltar ao calculado */
 tr.custo-manual .campo-custo .btn-icone { visibility: visible; }
-tr.custo-manual [data-edita="custoManual"] { background: var(--alerta-claro); border-color: #d9a54a; }
+tr.custo-manual [data-edita="custoManual"], tr.custo-manual [data-edita-comp="preco"] { background: var(--alerta-claro); border-color: #d9a54a; }
 
 /* Setinha ▸: botão azul, para ficar claro que abre as matérias-primas / a composição */
 .btn-icone[data-acao="expandir"] { background: var(--acento-claro); color: var(--acento-escuro); font-weight: 700; }
@@ -418,6 +418,8 @@ tr.detalhe > td { padding: 0 10px 12px 44px; background: var(--detalhe); }
 .estrutura tr.sem-preco td { background: var(--alerta-claro); }
 .estrutura tfoot td { font-weight: 600; border-top: 1px solid var(--borda); border-bottom: 0; }
 .estrutura .campo-tabela.num { width: 72px; }
+.estrutura [data-edita-comp="preco"].campo-tabela.num { width: 80px; }
+.estrutura .campo-custo .btn-icone { width: 22px; height: 22px; }
 
 /* Busca dentro da composição de um item avulso: a lista abre no fluxo da página, porque a
    tabela fica numa caixa com rolagem que cortaria uma lista flutuante */
